@@ -215,6 +215,16 @@ ladderIndexStale(const std::vector<std::string> &index,
   return out;
 }
 
+std::string ladderRecordSection(size_t position) {
+  return "Record" + std::to_string(position);
+}
+
+uint64_t ladderIndexCountCapped(uint64_t storedCount) {
+  // Far above any real profile count; bounds corrupt-file loops.
+  constexpr uint64_t kMaxLadderRecords = 256;
+  return std::min(storedCount, kMaxLadderRecords);
+}
+
 bool recordingPresetGovernedByConfig(EncoderFamily family,
                                      const std::string &recQuality) {
   // Only "Stream" quality shares the streaming encoder instance —

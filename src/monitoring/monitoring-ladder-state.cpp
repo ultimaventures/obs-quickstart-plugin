@@ -23,6 +23,17 @@ const char *const kIndexSection = "Index";
  *  section; it is adopted on load when its Profile matches and
  *  retired on the next save/clear for that profile. */
 const char *const kLegacySection = "Pending";
+/** The per-profile build stored records under "Pending.<profile
+ *  name>" sections. Profile names are free-form (brackets, dots,
+ *  non-ASCII) and a raw name in an INI section header may not
+ *  round-trip through the config parser, so records now live in
+ *  positional sections (ladderRecordSection: Record0, Record1, ...)
+ *  matching the index order, with the name as the Profile value.
+ *  Pending.<name> sections are adopted on load and retired on the
+ *  next write, mirroring the legacy adoption. */
+std::string oldSectionFor(const std::string &profileName) {
+  return "Pending." + profileName;
+}
 
 std::string ladderStatePath() {
   char *raw = obs_module_config_path("stability-ladder.ini");
@@ -58,13 +69,10 @@ bool saveState(config_t *config) {
   return config_save_safe(config, "tmp", nullptr) == CONFIG_SUCCESS;
 }
 
-std::string sectionFor(const std::string &profileName) {
-  return "Pending." + profileName;
-}
-
 std::vector<std::string> readIndex(config_t *config) {
   std::vector<std::string> names;
-  const uint64_t count = config_get_uint(config, kIndexSection, "Count");
+  const uint64_t count =
+      ladderIndexCountCapped(config_get_uint(config, kIndexSection, "Count"));
   for (uint64_t i = 0; i < count; ++i) {
     const std::string key = "Name" + std::to_string(i);
     const char *name = config_get_string(config, kIndexSection, key.c_str());
@@ -75,7 +83,8 @@ std::vector<std::string> readIndex(config_t *config) {
 }
 
 void writeIndex(config_t *config, const std::vector<std::string> &names) {
-  const uint64_t oldCount = config_get_uint(config, kIndexSection, "Count");
+  const uint64_t oldCount =
+      ladderIndexCountCapped(config_get_uint(config, kIndexSection, "Count"));
   config_set_uint(config, kIndexSection, "Count",
                   static_cast<uint64_t>(names.size()));
   for (size_t i = 0; i < names.size(); ++i) {
@@ -147,6 +156,63 @@ std::string legacyProfile(config_t *config) {
   return profile ? profile : "";
 }
 
+/** Every record in the file, in index order. Reads positional
+ *  sections first, adopting a Pending.<name> section (previous
+ *  format) or the legacy shared section when the positional one is
+ *  absent. Malformed/absent records are skipped. */
+std::vector<PendingRetest> readAllRecords(config_t *config) {
+  std::vector<PendingRetest> records;
+  const std::vector<std::string> names = readIndex(config);
+  for (size_t i = 0; i < names.size(); ++i) {
+    PendingRetest record;
+    const bool found = (readRecord(config, ladderRecordSection(i), record) &&
+                        record.profileName == names[i]) ||
+                       (readRecord(config, oldSectionFor(names[i]), record) &&
+                        record.profileName == names[i]);
+    if (found)
+      records.push_back(record);
+  }
+  PendingRetest legacy;
+  if (readRecord(config, kLegacySection, legacy) &&
+      std::find_if(records.begin(), records.end(), [&](const PendingRetest &r) {
+        return r.profileName == legacy.profileName;
+      }) == records.end())
+    records.push_back(legacy);
+  return records;
+}
+
+/** Rewrites the whole file from records: positional sections in
+ *  order, index to match, and every superseded section retired
+ *  (trailing Record<N> beyond the new count, Pending.<name> for
+ *  every name the old index or the new records mention, and the
+ *  legacy section when its profile is among the records or in
+ *  retireNames). */
+void writeAllRecords(config_t *config,
+                     const std::vector<PendingRetest> &records,
+                     const std::vector<std::string> &retireNames) {
+  const std::vector<std::string> oldNames = readIndex(config);
+  std::vector<std::string> names;
+  for (size_t i = 0; i < records.size(); ++i) {
+    writeRecord(config, ladderRecordSection(i), records[i]);
+    names.push_back(records[i].profileName);
+  }
+  for (size_t i = records.size(); i < oldNames.size(); ++i)
+    removeRecord(config, ladderRecordSection(i));
+  for (const std::string &name : oldNames)
+    removeRecord(config, oldSectionFor(name));
+  for (const std::string &name : names)
+    removeRecord(config, oldSectionFor(name));
+  for (const std::string &name : retireNames)
+    removeRecord(config, oldSectionFor(name));
+  const std::string legacy = legacyProfile(config);
+  if (!legacy.empty() &&
+      (std::find(names.begin(), names.end(), legacy) != names.end() ||
+       std::find(retireNames.begin(), retireNames.end(), legacy) !=
+           retireNames.end()))
+    removeRecord(config, kLegacySection);
+  writeIndex(config, names);
+}
+
 } // namespace
 
 bool savePendingRetest(const PendingRetest &pending) {
@@ -159,10 +225,16 @@ bool savePendingRetest(const PendingRetest &pending) {
     blog(LOG_ERROR, "[Monitoring] Could not open the ladder state file");
     return false;
   }
-  writeRecord(config, sectionFor(pending.profileName), pending);
-  if (legacyProfile(config) == pending.profileName)
-    removeRecord(config, kLegacySection);
-  writeIndex(config, ladderIndexWith(readIndex(config), pending.profileName));
+  std::vector<PendingRetest> records = readAllRecords(config);
+  const auto it =
+      std::find_if(records.begin(), records.end(), [&](const PendingRetest &r) {
+        return r.profileName == pending.profileName;
+      });
+  if (it != records.end())
+    *it = pending;
+  else
+    records.push_back(pending);
+  writeAllRecords(config, records, {});
   const bool ok = saveState(config);
   if (!ok)
     blog(LOG_ERROR, "[Monitoring] Could not save the ladder state file");
@@ -174,24 +246,30 @@ bool loadPendingRetest(const std::string &profileName, PendingRetest &out) {
   config_t *config = nullptr;
   if (!openState(&config, false))
     return false;
-  bool found = readRecord(config, sectionFor(profileName), out) &&
-               out.profileName == profileName;
-  if (!found)
-    // Adopt a legacy single-record file whose Profile matches.
-    found = readRecord(config, kLegacySection, out) &&
-            out.profileName == profileName;
+  bool found = false;
+  for (const PendingRetest &record : readAllRecords(config)) {
+    if (record.profileName == profileName) {
+      out = record;
+      found = true;
+      break;
+    }
+  }
   config_close(config);
   return found;
 }
 
 void clearPendingRetest(const std::string &profileName) {
   config_t *config = nullptr;
-  if (!openState(&config, true))
+  // Open-existing: clearing when no file exists must not create one.
+  if (!openState(&config, false))
     return;
-  removeRecord(config, sectionFor(profileName));
-  if (legacyProfile(config) == profileName)
-    removeRecord(config, kLegacySection);
-  writeIndex(config, ladderIndexWithout(readIndex(config), profileName));
+  std::vector<PendingRetest> records = readAllRecords(config);
+  records.erase(std::remove_if(records.begin(), records.end(),
+                               [&](const PendingRetest &r) {
+                                 return r.profileName == profileName;
+                               }),
+                records.end());
+  writeAllRecords(config, records, {profileName});
   if (!saveState(config))
     blog(LOG_ERROR, "[Monitoring] Could not clear the ladder state file");
   config_close(config);
@@ -202,40 +280,40 @@ void suppressPendingReminder(const std::string &profileName) {
   if (!loadPendingRetest(profileName, pending))
     return;
   pending.remindSuppressed = true;
-  savePendingRetest(pending);
+  if (!savePendingRetest(pending))
+    blog(LOG_ERROR,
+         "[Monitoring] Could not save the silenced reminder for profile "
+         "'%s'; the prompt will return next launch",
+         profileName.c_str());
 }
 
 void dropPendingRetestsForMissingProfiles(
     const std::vector<std::string> &existingProfiles) {
   config_t *config = nullptr;
-  if (!openState(&config, true))
+  // Open-existing: this runs at every launch, and a user who never
+  // ran the check must not get a ladder file created for them.
+  if (!openState(&config, false))
     return;
-  std::vector<std::string> remaining = readIndex(config);
-  bool changed = false;
-  for (const std::string &name :
-       ladderIndexStale(remaining, existingProfiles)) {
-    removeRecord(config, sectionFor(name));
-    remaining = ladderIndexWithout(remaining, name);
-    changed = true;
+  std::vector<PendingRetest> records = readAllRecords(config);
+  std::vector<std::string> dropped;
+  records.erase(std::remove_if(records.begin(), records.end(),
+                               [&](const PendingRetest &r) {
+                                 if (std::find(existingProfiles.begin(),
+                                               existingProfiles.end(),
+                                               r.profileName) !=
+                                     existingProfiles.end())
+                                   return false;
+                                 dropped.push_back(r.profileName);
+                                 return true;
+                               }),
+                records.end());
+  for (const std::string &name : dropped)
     blog(LOG_INFO,
          "[Monitoring] Dropped the pending-retest record for profile "
          "'%s': the profile no longer exists",
          name.c_str());
-  }
-  // A legacy record predates the index; check it directly too.
-  const std::string legacy = legacyProfile(config);
-  if (!legacy.empty() &&
-      std::find(existingProfiles.begin(), existingProfiles.end(), legacy) ==
-          existingProfiles.end()) {
-    removeRecord(config, kLegacySection);
-    changed = true;
-    blog(LOG_INFO,
-         "[Monitoring] Dropped the pending-retest record for profile "
-         "'%s': the profile no longer exists",
-         legacy.c_str());
-  }
-  if (changed) {
-    writeIndex(config, remaining);
+  if (!dropped.empty()) {
+    writeAllRecords(config, records, dropped);
     if (!saveState(config))
       blog(LOG_ERROR, "[Monitoring] Could not save the ladder state file");
   }

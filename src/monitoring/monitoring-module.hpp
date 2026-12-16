@@ -272,6 +272,18 @@ std::vector<std::string>
 ladderIndexWithout(const std::vector<std::string> &index,
                    const std::string &profileName);
 
+/** Section name for the ladder record at index position: "Record0",
+ *  "Record1", ... Positional, never derived from the profile name —
+ *  profile names are free-form (brackets, dots, non-ASCII) and a raw
+ *  name in an INI section header may not round-trip through the
+ *  config parser. The name lives in the record's Profile value.
+ *  Pure function. */
+std::string ladderRecordSection(size_t position);
+
+/** Sanity cap for the ladder index Count read from disk: a corrupt
+ *  or hand-edited count must not drive an unbounded loop. Pure. */
+uint64_t ladderIndexCountCapped(uint64_t storedCount);
+
 /** Indexed profiles that no longer exist (their records are stale
  *  and should be dropped). Pure function. */
 std::vector<std::string>
@@ -376,13 +388,19 @@ private:
  * Decides when the frontend recording stop may be issued during
  * settling. obs_frontend_recording_stop() is NOT idempotent: the
  * frontend passes its "already stopping" state as a force flag
- * (OBS 31.1.1: OBSBasic::StopRecording() passes recordingStopping to
- * the output handler, and SimpleOutput::StopRecording(force) calls
+ * (OBS 31.1.1, frontend/widgets/OBSBasic.cpp: OBSBasic::StopRecording()
+ * passes recordingStopping to the output handler, and
+ * frontend/utility/SimpleOutput.cpp SimpleOutput::StopRecording(force) calls
  * obs_output_force_stop() when it is set), so a second call while the
  * recording is still stopping force-stops it and skips the graceful
  * muxer finish. The gate therefore issues exactly one stop per
  * activation: on the rising edge (inactive → active) when no stop
- * has been issued for this activation yet. Seeing the output fully
+ * has been issued for this activation yet. Trade acknowledged: in
+ * combined mode a recording the USER starts during the settle window
+ * (after the test recording fully stopped) also gets the gate's one
+ * stop — the modal dialog makes that unlikely, and the alternative
+ * (never re-arm) would leave a late-starting test recording running.
+ * Seeing the output fully
  * inactive re-arms it, so an output that only starts after settling
  * began (asynchronous starts) still gets its one stop. The probe's
  * own obs_output_stop() has no such issue — libobs makes a repeat

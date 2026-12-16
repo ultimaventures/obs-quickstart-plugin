@@ -459,6 +459,26 @@ TEST(LadderIndex, StaleIsIndexedMinusExisting) {
   EXPECT_TRUE(ladderIndexStale(existing, existing).empty());
 }
 
+TEST(LadderRecordSection, PositionalNeverDerivedFromProfileName) {
+  // Profile names are free-form; a bracketed/non-ASCII name must
+  // never reach an INI section header. Sections are positional and
+  // the name round-trips as an index/record value instead.
+  EXPECT_EQ(ladderRecordSection(0), "Record0");
+  EXPECT_EQ(ladderRecordSection(1), "Record1");
+  std::vector<std::string> index;
+  index = ladderIndexWith(index, "Stream [1080p] v1.0");
+  index = ladderIndexWith(index, "Profil \xC3\xA9t\xC3\xA9");
+  ASSERT_EQ(index.size(), 2u);
+  EXPECT_EQ(index[0], "Stream [1080p] v1.0");
+  EXPECT_EQ(ladderRecordSection(0).find('['), std::string::npos);
+}
+
+TEST(LadderIndexCountCapped, CorruptCountIsBounded) {
+  EXPECT_EQ(ladderIndexCountCapped(0), 0u);
+  EXPECT_EQ(ladderIndexCountCapped(3), 3u);
+  EXPECT_LE(ladderIndexCountCapped(1000000000ull), 256u);
+}
+
 TEST(SettleTracker, CancelAfterQuietEvidenceDeletes) {
   SettleTracker t;
   EXPECT_EQ(t.observe(quietObs()), SettleAction::Wait);
