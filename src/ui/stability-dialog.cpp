@@ -34,6 +34,11 @@ QString currentProfileName() {
 
 /** Whether any scene in the current collection contains an item —
  *  i.e. whether there is a layout a canvas change would reshape. */
+// Current scene collection only, deliberately: it is the layout the
+// user is looking at and the one the rescue visibly reshapes first.
+// Other collections reshape too, but enumerating them needs a
+// collection switch; the warning's job is to make the user pause,
+// and current-collection content is the honest trigger for that.
 bool anySceneHasSources() {
   obs_frontend_source_list scenes = {};
   obs_frontend_get_scenes(&scenes);

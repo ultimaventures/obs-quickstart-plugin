@@ -626,6 +626,14 @@ bool StabilityMonitor::pollSettling() {
   const SettleAction action = m_settleTracker.observe(observation);
   if (action == SettleAction::Wait)
     return false;
+  if (action == SettleAction::LeaveFiles && frontendExpected() &&
+      obs_frontend_recording_active())
+    // Settle budget exhausted with the frontend still recording
+    // (e.g. the gate's one stop was lost): never issue a second
+    // stop (force-stop), but never leave it silent either.
+    m_cleanupNotes.push_back(
+        "OBS may still be recording the test — stop the recording "
+        "from OBS when you are ready, then delete the test file.");
   performCleanup(action == SettleAction::DeleteNow && !m_forceReportOnly);
   completeAttempt();
   return true;

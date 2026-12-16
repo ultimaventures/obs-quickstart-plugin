@@ -49,6 +49,10 @@ void maybe_prompt_pending_retest() {
 
   // Housekeeping first: a record whose profile was deleted or
   // renamed can never fire — drop it so it doesn't linger forever.
+  // This runs from OBS_FRONTEND_EVENT_FINISHED_LOADING, which the
+  // frontend API docs define as "triggered when the program has
+  // finished loading" (obs-frontend-api), so the profile list is
+  // complete here; the empty-list guard below covers the rest.
   std::vector<std::string> existingProfiles;
   if (char **profiles = obs_frontend_get_profiles()) {
     for (size_t i = 0; profiles[i]; ++i)
