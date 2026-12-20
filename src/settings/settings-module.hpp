@@ -20,6 +20,13 @@ inline constexpr const char *AUDIO_CHANNEL_SETUP = "Stereo";
 inline constexpr const char *RECORDING_QUALITY = "HQ";
 /** Recording container format. */
 inline constexpr const char *RECORDING_FORMAT = "mkv";
+/** Conservative fallback (architecture §7): 720p30 at 2500 kbps with
+ *  x264 ultrafast — offered, never auto-applied, when the stability
+ *  test still fails after its ladder retries. */
+inline constexpr uint32_t FALLBACK_OUTPUT_WIDTH = 1280;
+inline constexpr uint32_t FALLBACK_OUTPUT_HEIGHT = 720;
+inline constexpr const char *FALLBACK_FPS_COMMON = "30";
+inline constexpr int FALLBACK_VIDEO_BITRATE_KBPS = 2500;
 
 /**
  * @brief Maps a Simple-mode encoder UI string to its libobs encoder id.
@@ -89,6 +96,15 @@ std::vector<std::string> presetsFor(const std::string &encoderId);
  * string for encoders without a verified preset list (see presetsFor()).
  */
 std::string defaultPresetFor(const std::string &encoderId);
+
+/** Outcome of SettingsManager::stepRecordingQualityDown(). */
+enum class QualityStepResult {
+  Stepped,       ///< One rung written and saved; from/to are set.
+  NoStepExists,  ///< Already at "Stream", or the stored quality is
+                 ///< not one of OBS's four values; nothing changed.
+  NotSimpleMode, ///< Output/Mode is not "Simple"; nothing changed.
+  WriteFailed,   ///< The save failed; the old value was restored.
+};
 
 /** Outcome of SettingsManager::migrateToAdvancedMode(). */
 enum class MigrateResult {
@@ -162,6 +178,74 @@ public:
    * succeeded.
    */
   bool applyRecordingSettings();
+
+  /**
+   * @brief Applies the conservative fallback — the stability ladder's
+   * last rung: a 720p canvas AND output at 30 fps, recording quality
+   * "Same as stream", 2500 kbps, x264 at ultrafast.
+   *
+   * The bundle spends the two biggest savings a struggling machine
+   * has (user ruling, 2026-11-08): RecQuality="Stream" collapses the
+   * two encodes into one, and BaseCX/BaseCY at 1280x720 removes the
+   * 1080p scene-rendering cost entirely (~2.25x the pixels — the
+   * dominant strain on weak integrated GPUs; merely scaling the
+   * output down would leave it in place, which is also why OBS's own
+   * wizard lowers the canvas, not just the output).
+   *
+   * Writes Video/BaseCX, Video/BaseCY, Video/OutputCX, Video/OutputCY,
+   * Video/FPSCommon, SimpleOutput/VBitrate,
+   * SimpleOutput/StreamEncoder="x264", SimpleOutput/RecQuality="Stream"
+   * and the x264 preset key — in ONE config_save_safe() with the same
+   * capture-and-restore discipline as the other apply* methods, so the
+   * fallback lands whole or not at all. Simple mode only: a profile
+   * whose Output/Mode is missing or not "Simple" is refused (missing
+   * is not treated as Simple — the same rule migrateToAdvancedMode
+   * uses). Profiles whose FPS selector (Video/FPSType) is Integer or
+   * Fraction are detected and refused: FPSCommon does not govern
+   * their frame rate, so the fallback could not honestly call the
+   * result 720p30. Scope the code cannot detect is scope it must
+   * not silently claim.
+   *
+   * Effect timing: the preset and bitrate apply at the next output
+   * start; the canvas, frame rate and recording-quality changes are
+   * read when OBS builds its video/outputs, so they land after an
+   * OBS restart — the caller says so, and the stability check's
+   * pending-retest flow verifies the result on the next launch.
+   *
+   * This is an OFFER, never an automatic action — the caller must
+   * have the user's explicit confirmation before calling. On a
+   * profile that is not plugin-managed, the caller must first warn
+   * that a smaller canvas changes scene shapes and recommend
+   * duplicating the profile (user ruling, 2026-11-08).
+   *
+   * @return True only when every value was written and saved.
+   */
+  bool applyConservativeFallback();
+
+  /**
+   * @brief Lowers SimpleOutput/RecQuality by ONE rung (the stability
+   * ladder's restart step): HQ -> Small -> Stream (monitoring::
+   * nextRecordingQualityStep holds the table).
+   *
+   * One rung, never a jump to the bottom: each step is the smallest
+   * change that could work, and the pending-retest flow verifies it
+   * after the restart this change needs — RecQuality is read when
+   * OBS builds its outputs (SimpleOutput's constructor), so the new
+   * value takes effect on the next OBS launch, not mid-session. The
+   * caller owns communicating that, and recording the pending
+   * retest (monitoring::savePendingRetest).
+   *
+   * Reads the EFFECTIVE quality (config_get_string, so a registered
+   * default counts); writes with the capture-and-restore discipline:
+   * on a failed save the previous state is restored exactly (a key
+   * that had no user value is removed again). Simple mode only, by
+   * the same user-value rule as applyConservativeFallback.
+   *
+   * @param fromQuality  Set to the previous quality on Stepped.
+   * @param toQuality    Set to the new quality on Stepped.
+   */
+  QualityStepResult stepRecordingQualityDown(std::string &fromQuality,
+                                             std::string &toQuality);
 
   /**
    * @brief Migrates Simple-mode streaming settings to Advanced mode.

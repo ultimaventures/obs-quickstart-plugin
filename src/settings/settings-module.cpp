@@ -1,5 +1,7 @@
 #include "settings-module.hpp"
 
+#include "../monitoring/monitoring-module.hpp"
+
 #include <algorithm>
 #include <filesystem>
 
@@ -129,6 +131,17 @@ bool SettingsManager::applyEncoderPreset(const std::string &preset) {
   config_t *config = obs_frontend_get_profile_config();
   if (!config) {
     blog(LOG_ERROR, "[Settings] applyEncoderPreset: no profile config");
+    return false;
+  }
+  // The preset keys this writes are Simple-mode keys. On an Advanced
+  // profile they are dormant — the write would "succeed" while the
+  // active encoder never sees it, and the caller would report a preset
+  // change that did not happen. Verify the mode the same way
+  // migrateToAdvancedMode does: a missing mode is NOT Simple.
+  const char *modeC = config_get_string(config, "Output", "Mode");
+  if (!modeC || std::string(modeC) != "Simple") {
+    blog(LOG_ERROR, "[Settings] applyEncoderPreset: profile is not in "
+                    "Simple mode; preset not applied");
     return false;
   }
   const char *simpleEncoderC =
@@ -281,6 +294,181 @@ bool SettingsManager::applyRecordingSettings() {
   return true;
 }
 
+bool SettingsManager::applyConservativeFallback() {
+  config_t *config = obs_frontend_get_profile_config();
+  if (!config) {
+    blog(LOG_ERROR, "[Settings] applyConservativeFallback: no profile config");
+    return false;
+  }
+  const char *modeC = config_get_string(config, "Output", "Mode");
+  if (!modeC || std::string(modeC) != "Simple") {
+    blog(LOG_ERROR, "[Settings] applyConservativeFallback: profile is not in "
+                    "Simple mode (or mode is unset); fallback refused");
+    return false;
+  }
+  // The fallback expresses frame rate through FPSCommon only, and
+  // FPSCommon governs ONLY when the profile's FPS selector says so:
+  // Video/FPSType 0 (or absent) = Common, 1 = Integer (FPSInt),
+  // 2 = Fraction (FPSNum/FPSDen) — OBSBasic::GetConfigFPS. On a
+  // profile whose selector is Integer or Fraction, writing
+  // FPSCommon would change nothing while this function reported
+  // 720p30. Detect the selector and refuse; stale FPSNum/FPSDen
+  // values under a Common selector are inert and do NOT block.
+  if (config_has_user_value(config, "Video", "FPSType") &&
+      config_get_int(config, "Video", "FPSType") != 0) {
+    blog(LOG_ERROR,
+         "[Settings] applyConservativeFallback: profile uses "
+         "a non-Common FPS type (FPSType=%lld); fallback refused",
+         static_cast<long long>(config_get_int(config, "Video", "FPSType")));
+    return false;
+  }
+
+  // Capture every value this write touches; restore all of them if
+  // the save fails (the apply* discipline: a failed save must not
+  // leave new values live in memory for a later OBS save to persist).
+  struct Captured {
+    const char *section;
+    const char *key;
+    bool hadValue;
+    std::string oldString;
+    long long oldNumber = 0;
+    uint64_t oldUint = 0;
+    enum class Kind { String, Int, Uint } kind = Kind::String;
+  };
+  const std::string x264PresetKey = presetKeyForEncoder("obs_x264");
+  std::vector<Captured> captured;
+  auto captureString = [&](const char *section, const char *key) {
+    const char *old = config_get_string(config, section, key);
+    captured.push_back({section, key,
+                        config_has_user_value(config, section, key),
+                        old ? old : "", 0, 0, Captured::Kind::String});
+  };
+  auto captureNumber = [&](const char *section, const char *key) {
+    Captured c{section,
+               key,
+               config_has_user_value(config, section, key),
+               "",
+               0,
+               0,
+               Captured::Kind::Int};
+    c.oldNumber = config_get_int(config, section, key);
+    captured.push_back(c);
+  };
+  auto captureUint = [&](const char *section, const char *key) {
+    Captured c{section,
+               key,
+               config_has_user_value(config, section, key),
+               "",
+               0,
+               0,
+               Captured::Kind::Uint};
+    c.oldUint = config_get_uint(config, section, key);
+    captured.push_back(c);
+  };
+  // Capture with the same accessor type the write uses: the canvas
+  // and output sizes are written with config_set_uint, so they are
+  // captured and restored as uints (an int round-trip would be the
+  // wrong discipline for a function whose contract is exact restore).
+  captureUint("Video", "BaseCX");
+  captureUint("Video", "BaseCY");
+  captureUint("Video", "OutputCX");
+  captureUint("Video", "OutputCY");
+  captureString("Video", "FPSCommon");
+  captureNumber("SimpleOutput", "VBitrate");
+  captureString("SimpleOutput", "StreamEncoder");
+  captureString("SimpleOutput", "RecQuality");
+  captureString("SimpleOutput", x264PresetKey.c_str());
+
+  config_set_uint(config, "Video", "BaseCX", FALLBACK_OUTPUT_WIDTH);
+  config_set_uint(config, "Video", "BaseCY", FALLBACK_OUTPUT_HEIGHT);
+  config_set_uint(config, "Video", "OutputCX", FALLBACK_OUTPUT_WIDTH);
+  config_set_uint(config, "Video", "OutputCY", FALLBACK_OUTPUT_HEIGHT);
+  config_set_string(config, "Video", "FPSCommon", FALLBACK_FPS_COMMON);
+  config_set_int(config, "SimpleOutput", "VBitrate",
+                 FALLBACK_VIDEO_BITRATE_KBPS);
+  config_set_string(config, "SimpleOutput", "StreamEncoder", "x264");
+  // One encode instead of two: recordings reuse the streaming
+  // encoder. (Constructor-frozen like every RecQuality change — it
+  // takes effect when OBS next builds its outputs, i.e. after a
+  // restart; the stability check's retest verifies it then.)
+  config_set_string(config, "SimpleOutput", "RecQuality", "Stream");
+  // "ultrafast" is a verified x264 preset (presetsFor) and the bottom
+  // of the stability ladder — the fallback pairs it with the encoder
+  // switch above so the two always land together.
+  config_set_string(config, "SimpleOutput", x264PresetKey.c_str(), "ultrafast");
+
+  if (config_save_safe(config, "tmp", nullptr) != CONFIG_SUCCESS) {
+    for (const Captured &c : captured) {
+      if (!c.hadValue)
+        config_remove_value(config, c.section, c.key);
+      else if (c.kind == Captured::Kind::Int)
+        config_set_int(config, c.section, c.key, c.oldNumber);
+      else if (c.kind == Captured::Kind::Uint)
+        config_set_uint(config, c.section, c.key, c.oldUint);
+      else
+        config_set_string(config, c.section, c.key, c.oldString.c_str());
+    }
+    blog(LOG_ERROR, "[Settings] applyConservativeFallback: config_save_safe "
+                    "failed; previous values restored");
+    return false;
+  }
+  blog(LOG_INFO, "[Settings] Conservative fallback applied: canvas and "
+                 "output 720p30, 2500 kbps, x264 ultrafast, recording "
+                 "quality 'Same as stream' (single encode)");
+  return true;
+}
+
+QualityStepResult
+SettingsManager::stepRecordingQualityDown(std::string &fromQuality,
+                                          std::string &toQuality) {
+  fromQuality.clear();
+  toQuality.clear();
+  config_t *config = obs_frontend_get_profile_config();
+  if (!config) {
+    blog(LOG_ERROR, "[Settings] stepRecordingQualityDown: no profile config");
+    return QualityStepResult::WriteFailed;
+  }
+  const char *modeC = config_get_string(config, "Output", "Mode");
+  if (!modeC || std::string(modeC) != "Simple") {
+    blog(LOG_ERROR, "[Settings] stepRecordingQualityDown: profile is not "
+                    "in Simple mode (or mode is unset); step refused");
+    return QualityStepResult::NotSimpleMode;
+  }
+  // Effective quality: config_get_string resolves any registered
+  // default, so a profile that never saved the setting still steps
+  // from the quality OBS would actually use.
+  const char *currentC =
+      config_get_string(config, "SimpleOutput", "RecQuality");
+  const std::string current = currentC ? currentC : "";
+  const std::string next = monitoring::nextRecordingQualityStep(current);
+  if (next.empty()) {
+    blog(LOG_INFO,
+         "[Settings] stepRecordingQualityDown: no lower rung from "
+         "quality '%s'; nothing changed",
+         current.c_str());
+    return QualityStepResult::NoStepExists;
+  }
+  const bool hadValue =
+      config_has_user_value(config, "SimpleOutput", "RecQuality");
+  config_set_string(config, "SimpleOutput", "RecQuality", next.c_str());
+  if (config_save_safe(config, "tmp", nullptr) != CONFIG_SUCCESS) {
+    if (hadValue)
+      config_set_string(config, "SimpleOutput", "RecQuality", current.c_str());
+    else
+      config_remove_value(config, "SimpleOutput", "RecQuality");
+    blog(LOG_ERROR, "[Settings] stepRecordingQualityDown: config_save_safe "
+                    "failed; previous quality restored");
+    return QualityStepResult::WriteFailed;
+  }
+  fromQuality = current;
+  toQuality = next;
+  blog(LOG_INFO,
+       "[Settings] Recording quality stepped down: '%s' -> '%s' "
+       "(takes effect at the next OBS launch)",
+       current.c_str(), next.c_str());
+  return QualityStepResult::Stepped;
+}
+
 MigrateResult SettingsManager::migrateToAdvancedMode() {
   m_needsRecordingModal = false;
 
@@ -399,14 +587,26 @@ MigrateResult SettingsManager::migrateToAdvancedMode() {
   // this config), so even a mid-write failure cannot truncate basic.ini.
   // ABitrate is intentionally NOT migrated: its Advanced-mode destination
   // is unverified, and the encoder default is safe.
+  // Capture AdvOut/Encoder before staging it: on a failed save the
+  // staged value must be restored/removed too — restoring only
+  // Output/Mode would leave an encoder the user never chose sitting
+  // in memory for a later, unrelated OBS save to persist.
+  const bool hadAdvEncoder = config_has_user_value(config, "AdvOut", "Encoder");
+  const char *oldAdvEncoderC = config_get_string(config, "AdvOut", "Encoder");
+  const std::string oldAdvEncoder = oldAdvEncoderC ? oldAdvEncoderC : "";
   config_set_string(config, "AdvOut", "Encoder", encoderId.c_str());
   config_set_string(config, "Output", "Mode", "Advanced");
   if (config_save_safe(config, "tmp", nullptr) != CONFIG_SUCCESS) {
     // Restore the in-memory mode so a retry sees Simple, not a phantom
-    // Advanced that was never committed to disk.
+    // Advanced that was never committed to disk — and the staged
+    // encoder with it.
     config_set_string(config, "Output", "Mode", "Simple");
+    if (hadAdvEncoder)
+      config_set_string(config, "AdvOut", "Encoder", oldAdvEncoder.c_str());
+    else
+      config_remove_value(config, "AdvOut", "Encoder");
     blog(LOG_ERROR, "[Settings] migrateToAdvancedMode: config_save_safe "
-                    "failed; mode restored to Simple");
+                    "failed; mode and staged encoder restored");
     return MigrateResult::WriteFailed;
   }
 

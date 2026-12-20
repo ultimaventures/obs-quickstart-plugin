@@ -3,8 +3,8 @@ run-name: ${{ github.event.pull_request.title }} pull request run 🚀
 on:
   workflow_dispatch:
   pull_request:
-    paths-ignore:
-      - '**.md'
+    # No paths-ignore: required status checks must report on every PR,
+    # including docs-only ones, or they block merge forever.
     branches: [master, main, sprint-0-template-updates]
     types: [ opened, synchronize, reopened ]
 permissions:
