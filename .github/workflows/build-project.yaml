@@ -1,6 +1,23 @@
 name: Build Project
 on:
   workflow_call:
+    secrets:
+      MACOS_SIGNING_APPLICATION_IDENTITY:
+        required: false
+      MACOS_SIGNING_INSTALLER_IDENTITY:
+        required: false
+      MACOS_SIGNING_CERT:
+        required: false
+      MACOS_SIGNING_CERT_PASSWORD:
+        required: false
+      MACOS_KEYCHAIN_PASSWORD:
+        required: false
+      MACOS_SIGNING_PROVISIONING_PROFILE:
+        required: false
+      MACOS_NOTARIZATION_USERNAME:
+        required: false
+      MACOS_NOTARIZATION_PASSWORD:
+        required: false
     outputs:
       pluginName:
         description: Project name detected by parsing build spec file
@@ -23,6 +40,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Check Event Data ☑️
         id: setup
         env:
@@ -83,6 +101,7 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Sync buildspec version from tag 🏷️
         # The tag is the single source of truth for the release version.
@@ -224,6 +243,7 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Sync buildspec version from tag 🏷️
         # The tag is the single source of truth for the release version.
@@ -323,6 +343,7 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Sync buildspec version from tag 🏷️
         # The tag is the single source of truth for the release version.
