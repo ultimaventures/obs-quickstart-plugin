@@ -8,6 +8,8 @@
 !/data
 !/docs
 !/plans
+!/adr
+!/review
 !/src
 !.clang-format
 !.gersemirc
@@ -17,6 +19,8 @@
 !CMakePresets.json
 !LICENSE
 !README.md
+!.coderabbit.yaml
+!CODERABBIT-SETUP.md
 
 # Exclude lock files
 *.lock.json
@@ -26,3 +30,9 @@
 
 # Exclude CMake build number cache
 /cmake/.CMakeBuildNumber
+
+# >>> repo-tooling (managed block — repo-kit refreshes between the markers)
+_site/
+.repo-tooling/
+.DS_Store
+# <<< repo-tooling

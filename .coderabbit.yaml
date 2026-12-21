@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+#
+# CodeRabbit configuration — seeded by `repo-kit init --coderabbit`
+# (PLAN ns-22). Key names verified against CodeRabbit's published
+# configuration schema v2 (the $schema URL above) on 2026-12-07.
+#
+# COMMENTS-ONLY: CodeRabbit reviews pull requests and posts
+# comments. Every feature that would let it WRITE — commit fixes,
+# generate code, approve a pull request, apply labels, assign
+# reviewers — is switched off below. Read CODERABBIT-SETUP.md
+# before installing the CodeRabbit app: the free tier is for
+# PUBLIC repositories, and CodeRabbit's privacy policy says it
+# uses open-source code to train its systems.
+language: "en-US"
+reviews:
+  auto_review:
+    enabled: true
+    drafts: false
+  # Advisory only. auto_approvals (the current name for the
+  # request-changes workflow) stays off, so CodeRabbit never
+  # approves a PR or requests changes on its own; the labels and
+  # reviewers it suggests are never applied or assigned by it.
+  auto_approvals:
+    enabled: false
+  auto_apply_labels: false
+  auto_assign_reviewers: false
+  finishing_touches:
+    # Each finishing touch below WRITES code (a commit on the
+    # branch, or a stacked pull request) when triggered — all
+    # off, so a review can only ever produce comments.
+    autofix:
+      enabled: false
+    fix_ci:
+      enabled: false
+    resolve_merge_conflict:
+      enabled: false
+    unit_tests:
+      enabled: false
+    simplify:
+      enabled: false
+knowledge_base:
+  # Opt OUT of "Learnings" storage. By default CodeRabbit stores
+  # embeddings ("Learnings") from its reviews; opt_out stops new
+  # ones and, for a GitHub repo, erases this repo's stored
+  # Learnings after the next merge to the default branch (per
+  # the schema's own description of this setting). The checklist
+  # (CODERABBIT-SETUP.md) has the matching dashboard step.
+  opt_out: true
