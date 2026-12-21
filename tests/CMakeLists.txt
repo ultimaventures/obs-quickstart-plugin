@@ -173,8 +173,8 @@ endif()
 
 # QTest harness for the stability dialog: real dialog TU, injected
 # frontend seam, stubbed collaborators (see the test TU). Runs
-# headless via QT_QPA_PLATFORM=offscreen (set as a test property so
-# every CI runner exercises the same path).
+# headless via QT_QPA_PLATFORM=offscreen where the Qt build ships
+# that plugin; Windows uses qwindows (see below).
 # The obs-deps prebuilt Qt (Windows/macOS) ships without the Test
 # module; CI installs matching Qt 6.8.3 qtbase via aqt and points
 # QT_TEST_CMAKE_DIR at its lib/cmake. Ubuntu's system Qt has Test.
@@ -206,7 +206,19 @@ target_link_libraries(
     PRIVATE OBS::libobs OBS::obs-frontend-api Qt6::Core Qt6::Widgets Qt6::Test
 )
 add_test(NAME stability_dialog_qtest COMMAND stability_dialog_qtest -v2)
-set(_qtest_environment "QT_QPA_PLATFORM=offscreen")
+if(WIN32)
+    # Windows runs against the obs-deps Qt DLLs, whose plugins
+    # directory ships no qoffscreen (the configure-time glob for it
+    # came up empty and fell back to the aqt copy), and the aqt
+    # qoffscreen is build-key-incompatible with the obs-deps Qt
+    # build, so offscreen left QApplication blocked on Qt's
+    # platform-error dialog until the ctest timeout. Use the
+    # obs-deps qwindows plugin instead; CI runners have a desktop
+    # session, and the test makes no offscreen-specific calls.
+    set(_qtest_environment "QT_QPA_PLATFORM=windows")
+else()
+    set(_qtest_environment "QT_QPA_PLATFORM=offscreen")
+endif()
 if(DEFINED ENV{QT_TEST_CMAKE_DIR})
     # QT_TEST_CMAKE_DIR is <qt-root>/lib/cmake; platform plugins live
     # in <qt-root>/plugins. Point Qt at them explicitly: the staged
@@ -247,50 +259,18 @@ set_tests_properties(
 )
 if(WIN32)
     add_dependencies(stability_dialog_qtest stage_test_runtime_dlls)
-    # Stage the offscreen platform plugin next to the test exe.
-    # TARGET_RUNTIME_DLLS copies flat DLLs only; without
-    # platforms/qoffscreen.dll, QApplication creation fails platform
-    # initialization and Qt blocks on its error dialog -- the CI
-    # Windows job hung at this test instead of failing. Prefer the
-    # obs-deps Qt's own qoffscreen (build-key match with the staged
-    # Qt DLLs; see QT_PLUGIN_PATH above); fall back to the aqt copy.
-    set(_qoffscreen_dll "")
+    # No qoffscreen staging: obs-deps ships none and the aqt copy is
+    # build-key-incompatible (see QT_QPA_PLATFORM above). qwindows
+    # loads from QT_PLUGIN_PATH; list what obs-deps actually ships
+    # so a platform failure is diagnosable from the configure log.
     file(
-        GLOB _qoffscreen_candidates
-        "${PROJECT_SOURCE_DIR}/.deps/obs-deps-qt6-*/plugins/platforms/qoffscreen.dll"
-        "${PROJECT_SOURCE_DIR}/.deps/*/plugins/platforms/qoffscreen.dll"
+        GLOB _obs_qt_platform_plugins
+        "${PROJECT_SOURCE_DIR}/.deps/obs-deps-qt6-*/plugins/platforms/*"
     )
-    if(_qoffscreen_candidates)
-        list(GET _qoffscreen_candidates 0 _qoffscreen_dll)
-    elseif(DEFINED _qt_test_root)
-        set(_qoffscreen_candidate
-            "${_qt_test_root}/plugins/platforms/qoffscreen.dll"
-        )
-        if(EXISTS "${_qoffscreen_candidate}")
-            set(_qoffscreen_dll "${_qoffscreen_candidate}")
-        endif()
-    endif()
-    message(STATUS "QTest qoffscreen staging source: ${_qoffscreen_dll}")
-    if(_qoffscreen_dll)
-        add_custom_command(
-            TARGET stability_dialog_qtest
-            POST_BUILD
-            COMMAND
-                ${CMAKE_COMMAND} -E make_directory
-                "$<TARGET_FILE_DIR:stability_dialog_qtest>/platforms"
-            COMMAND
-                ${CMAKE_COMMAND} -E copy_if_different "${_qoffscreen_dll}"
-                "$<TARGET_FILE_DIR:stability_dialog_qtest>/platforms/"
-            COMMENT "Staging qoffscreen platform plugin for QTest"
-            VERBATIM
-        )
-    else()
-        message(
-            WARNING
-            "qoffscreen.dll not found; stability_dialog_qtest may "
-            "hang or fail platform initialization on Windows"
-        )
-    endif()
+    message(
+        STATUS
+        "QTest obs-deps platform plugins: ${_obs_qt_platform_plugins}"
+    )
 endif()
 if(APPLE)
     target_link_options(
