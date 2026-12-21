@@ -162,7 +162,8 @@ if(APPLE)
     set(_obs_test_rpath_link_options "")
     foreach(_obs_test_rpath IN LISTS _obs_test_rpaths)
         list(
-            APPEND _obs_test_rpath_link_options
+            APPEND
+            _obs_test_rpath_link_options
             "LINKER:-rpath,${_obs_test_rpath}"
         )
     endforeach()
@@ -215,7 +216,30 @@ if(DEFINED ENV{QT_TEST_CMAKE_DIR})
     set(_qt_test_cmake_dir "$ENV{QT_TEST_CMAKE_DIR}")
     cmake_path(GET _qt_test_cmake_dir PARENT_PATH _qt_test_lib_parent)
     cmake_path(GET _qt_test_lib_parent PARENT_PATH _qt_test_root)
-    list(APPEND _qtest_environment "QT_PLUGIN_PATH=${_qt_test_root}/plugins")
+    set(_qtest_plugin_path "${_qt_test_root}/plugins")
+    if(WIN32)
+        # Windows: the test exe runs against the obs-deps Qt DLLs
+        # staged next to it, and platform plugins use Qt private
+        # APIs gated by a build key, so the aqt qoffscreen.dll can
+        # be rejected as incompatible with the obs-deps Qt build
+        # (same 6.8.3, different configure flags) -- QApplication
+        # then blocks on Qt's platform-error dialog and ctest
+        # times out with no output. Prefer the obs-deps Qt's own
+        # plugins, which match the DLLs actually loaded; aqt is
+        # only needed for Qt6Test.dll, a plain library.
+        file(
+            GLOB _obs_qt_plugin_dirs
+            "${PROJECT_SOURCE_DIR}/.deps/obs-deps-qt6-*/plugins"
+        )
+        if(_obs_qt_plugin_dirs)
+            list(GET _obs_qt_plugin_dirs 0 _qtest_plugin_path)
+        endif()
+        # Make any remaining plugin-load failure diagnosable from
+        # the CI log instead of a silent timeout.
+        list(APPEND _qtest_environment "QT_DEBUG_PLUGINS=1")
+    endif()
+    message(STATUS "QTest QT_PLUGIN_PATH=${_qtest_plugin_path}")
+    list(APPEND _qtest_environment "QT_PLUGIN_PATH=${_qtest_plugin_path}")
 endif()
 set_tests_properties(
     stability_dialog_qtest
@@ -228,9 +252,17 @@ if(WIN32)
     # platforms/qoffscreen.dll, QApplication creation fails platform
     # initialization and Qt blocks on its error dialog -- the CI
     # Windows job hung at this test instead of failing. Prefer the
-    # aqt Qt (matches Qt6Test.dll); fall back to any obs-deps copy.
+    # obs-deps Qt's own qoffscreen (build-key match with the staged
+    # Qt DLLs; see QT_PLUGIN_PATH above); fall back to the aqt copy.
     set(_qoffscreen_dll "")
-    if(DEFINED _qt_test_root)
+    file(
+        GLOB _qoffscreen_candidates
+        "${PROJECT_SOURCE_DIR}/.deps/obs-deps-qt6-*/plugins/platforms/qoffscreen.dll"
+        "${PROJECT_SOURCE_DIR}/.deps/*/plugins/platforms/qoffscreen.dll"
+    )
+    if(_qoffscreen_candidates)
+        list(GET _qoffscreen_candidates 0 _qoffscreen_dll)
+    elseif(DEFINED _qt_test_root)
         set(_qoffscreen_candidate
             "${_qt_test_root}/plugins/platforms/qoffscreen.dll"
         )
@@ -238,15 +270,7 @@ if(WIN32)
             set(_qoffscreen_dll "${_qoffscreen_candidate}")
         endif()
     endif()
-    if(NOT _qoffscreen_dll)
-        file(
-            GLOB _qoffscreen_candidates
-            "${PROJECT_SOURCE_DIR}/.deps/**/plugins/platforms/qoffscreen.dll"
-        )
-        if(_qoffscreen_candidates)
-            list(GET _qoffscreen_candidates 0 _qoffscreen_dll)
-        endif()
-    endif()
+    message(STATUS "QTest qoffscreen staging source: ${_qoffscreen_dll}")
     if(_qoffscreen_dll)
         add_custom_command(
             TARGET stability_dialog_qtest
