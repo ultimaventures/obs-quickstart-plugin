@@ -139,7 +139,11 @@ QString gateNote(const monitoring::TestOutcome &outcome) {
 
 } // namespace
 
-StabilityDialog::StabilityDialog(QWidget *parent) : QDialog(parent) {
+StabilityDialog::StabilityDialog(QWidget *parent)
+    : StabilityDialog(parent, Environment()) {}
+
+StabilityDialog::StabilityDialog(QWidget *parent, Environment environment)
+    : QDialog(parent), m_environment(std::move(environment)) {
   setWindowTitle(QStringLiteral("OBS Quickstart — Stability Check"));
   setMinimumWidth(460);
 
@@ -147,9 +151,10 @@ StabilityDialog::StabilityDialog(QWidget *parent) : QDialog(parent) {
   // effective-value rules the monitor applies: missing Output/Mode
   // reads as Simple; a RecQuality user value of "Stream" means
   // recordings share the streaming encoder.
-  bool advanced = false;
-  bool sharedEncoder = false;
-  if (config_t *config = obs_frontend_get_profile_config()) {
+  bool advanced = m_environment.advanced;
+  bool sharedEncoder = m_environment.sharedEncoder;
+  if (!m_environment.injected) {
+    if (config_t *config = obs_frontend_get_profile_config()) {
     const char *mode = config_get_string(config, "Output", "Mode");
     advanced =
         mode && QString::fromUtf8(mode).compare(QStringLiteral("Advanced"),
@@ -157,6 +162,7 @@ StabilityDialog::StabilityDialog(QWidget *parent) : QDialog(parent) {
     if (config_has_user_value(config, "SimpleOutput", "RecQuality")) {
       const char *q = config_get_string(config, "SimpleOutput", "RecQuality");
       sharedEncoder = q && QString::fromUtf8(q) == QStringLiteral("Stream");
+      }
     }
   }
 
@@ -206,6 +212,20 @@ StabilityDialog::StabilityDialog(QWidget *parent) : QDialog(parent) {
   m_closeButton = new QPushButton(QStringLiteral("Close"));
   m_closeButton->hide();
 
+  m_introAdvanced = advanced;
+  m_introSharedEncoder = sharedEncoder;
+  m_headingLabel->setObjectName(QStringLiteral("headingLabel"));
+  m_attemptLabel->setObjectName(QStringLiteral("attemptLabel"));
+  m_bodyLabel->setObjectName(QStringLiteral("bodyLabel"));
+  m_streamingOnlyCheck->setObjectName(QStringLiteral("streamingOnlyCheck"));
+  m_startButton->setObjectName(QStringLiteral("startButton"));
+  m_cancelButton->setObjectName(QStringLiteral("cancelButton"));
+  m_wizardButton->setObjectName(QStringLiteral("wizardButton"));
+  m_qualityButton->setObjectName(QStringLiteral("qualityButton"));
+  m_fallbackButton->setObjectName(QStringLiteral("fallbackButton"));
+  m_restoreButton->setObjectName(QStringLiteral("restoreButton"));
+  m_closeButton->setObjectName(QStringLiteral("closeButton"));
+
   if (advanced) {
     m_attemptLabel->setText(
         QStringLiteral("This profile uses OBS's Advanced output mode, so "
@@ -250,8 +270,14 @@ StabilityDialog::StabilityDialog(QWidget *parent) : QDialog(parent) {
   // monitoring-ladder-state.hpp). This run is its verification.
   {
     monitoring::PendingRetest pending;
-    if (monitoring::loadPendingRetest(currentProfileName().toStdString(),
-                                      pending)) {
+    const bool hasPending =
+        m_environment.injected
+            ? m_environment.pending.has_value()
+            : monitoring::loadPendingRetest(
+                  currentProfileName().toStdString(), pending);
+    if (m_environment.injected && m_environment.pending)
+      pending = *m_environment.pending;
+    if (hasPending) {
       QString resume;
       if (pending.stage == "fallback") {
         resume =
@@ -316,8 +342,17 @@ StabilityDialog::StabilityDialog(QWidget *parent) : QDialog(parent) {
 
 void StabilityDialog::startCheck() {
   // The intro screen is the initial state; the check itself starts
-  // from onStartClicked().
+  // from onStartClicked(). Re-assert intro visibility so a re-shown
+  // dialog offers the streaming-only choice again (Mac finding:
+  // checkbox missing on re-run).
+  if (!m_introAdvanced && !m_introSharedEncoder && !m_started)
+    m_streamingOnlyCheck->show();
   m_startButton->setFocus();
+}
+
+void StabilityDialog::presentOutcome(
+    const monitoring::TestOutcome &outcome) {
+  onFinished(outcome);
 }
 
 void StabilityDialog::reject() {
@@ -432,12 +467,19 @@ void StabilityDialog::onFinished(const monitoring::TestOutcome &outcome) {
   // follow-ups below; Cancelled/Busy/Error verified nothing.
   bool pendingStepStillUnverified = false;
   if (outcome.kind == Kind::Stable || outcome.kind == Kind::Marginal) {
-    const std::string profile = currentProfileName().toStdString();
+    const std::string profile = m_environment.injected
+                                    ? m_environment.profileName.toStdString()
+                                    : currentProfileName().toStdString();
     monitoring::PendingRetest pending;
-    if (monitoring::loadPendingRetest(profile, pending)) {
-      if (m_monitor.streamingOnlyMode())
+    const bool hasPending =
+        m_environment.injected
+            ? m_environment.pending.has_value()
+            : monitoring::loadPendingRetest(profile, pending);
+    if (hasPending) {
+      if (m_environment.injected ? m_environment.streamingOnlyMode
+                                 : m_monitor.streamingOnlyMode())
         pendingStepStillUnverified = true;
-      else
+      else if (!m_environment.injected)
         monitoring::clearPendingRetest(profile);
     }
   }
@@ -608,7 +650,10 @@ void StabilityDialog::onFinished(const monitoring::TestOutcome &outcome) {
     // offers Simple-mode steps; shared-encoder profiles are already
     // at the bottom rung by construction.)
     if (outcome.combinedMode &&
-        !monitoring::nextRecordingQualityStep(effectiveRecordingQuality())
+        !monitoring::nextRecordingQualityStep(
+             m_environment.injected
+                 ? m_environment.recordingQuality.toStdString()
+                 : effectiveRecordingQuality())
              .empty())
       m_qualityButton->show();
     break;
