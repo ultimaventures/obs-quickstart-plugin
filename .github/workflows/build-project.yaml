@@ -157,6 +157,15 @@ jobs:
           notarizationUser: ${{ secrets.MACOS_NOTARIZATION_USERNAME }}
           notarizationPassword: ${{ secrets.MACOS_NOTARIZATION_PASSWORD }}
 
+      - name: Install Qt Test 🧪
+        # obs-deps prebuilt Qt has no Test module; install matching
+        # Qt 6.8.3 qtbase (contains QtTest) for the QTest harness.
+        shell: bash
+        run: |
+          pip install --quiet aqtinstall
+          aqt install-qt mac desktop 6.8.3 clang_64 --archives qtbase --outputdir "${{ github.workspace }}/.qt-test"
+          echo "QT_TEST_CMAKE_DIR=${{ github.workspace }}/.qt-test/6.8.3/macos/lib/cmake" >> $GITHUB_ENV
+
       - name: Build Plugin 🧱
         uses: ./.github/actions/build-plugin
         with:
@@ -361,6 +370,15 @@ jobs:
 
           "pluginName=${ProductName}" >> $env:GITHUB_OUTPUT
           "pluginVersion=${ProductVersion}" >> $env:GITHUB_OUTPUT
+
+      - name: Install Qt Test 🧪
+        # obs-deps prebuilt Qt has no Test module; install matching
+        # Qt 6.8.3 qtbase (contains QtTest) for the QTest harness.
+        shell: pwsh
+        run: |
+          pip install --quiet aqtinstall
+          aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 --archives qtbase --outputdir "${{ github.workspace }}/.qt-test"
+          "QT_TEST_CMAKE_DIR=${{ github.workspace }}/.qt-test/6.8.3/msvc2022_64/lib/cmake" >> $env:GITHUB_ENV
 
       - name: Build Plugin 🧱
         uses: ./.github/actions/build-plugin

@@ -162,8 +162,7 @@ if(APPLE)
     set(_obs_test_rpath_link_options "")
     foreach(_obs_test_rpath IN LISTS _obs_test_rpaths)
         list(
-            APPEND
-            _obs_test_rpath_link_options
+            APPEND _obs_test_rpath_link_options
             "LINKER:-rpath,${_obs_test_rpath}"
         )
     endforeach()
@@ -175,7 +174,19 @@ endif()
 # frontend seam, stubbed collaborators (see the test TU). Runs
 # headless via QT_QPA_PLATFORM=offscreen (set as a test property so
 # every CI runner exercises the same path).
-find_package(Qt6 COMPONENTS Test REQUIRED)
+# The obs-deps prebuilt Qt (Windows/macOS) ships without the Test
+# module; CI installs matching Qt 6.8.3 qtbase via aqt and points
+# QT_TEST_CMAKE_DIR at its lib/cmake. Ubuntu's system Qt has Test.
+if(DEFINED ENV{QT_TEST_CMAKE_DIR})
+    find_package(
+        Qt6Test
+        REQUIRED
+        HINTS "$ENV{QT_TEST_CMAKE_DIR}"
+        NO_DEFAULT_PATH
+    )
+else()
+    find_package(Qt6 COMPONENTS Test REQUIRED)
+endif()
 add_executable(
     stability_dialog_qtest
     ${CMAKE_CURRENT_LIST_DIR}/stability_dialog_qtest.cpp
@@ -184,22 +195,14 @@ add_executable(
     ${PROJECT_SOURCE_DIR}/src/ui/stability-dialog.hpp
     ${PROJECT_SOURCE_DIR}/src/monitoring/monitoring-monitor.hpp
 )
-set_target_properties(
-    stability_dialog_qtest
-    PROPERTIES AUTOMOC ON
-)
+set_target_properties(stability_dialog_qtest PROPERTIES AUTOMOC ON)
 target_include_directories(
     stability_dialog_qtest
     PRIVATE ${PROJECT_SOURCE_DIR}/src
 )
 target_link_libraries(
     stability_dialog_qtest
-    PRIVATE
-        OBS::libobs
-        OBS::obs-frontend-api
-        Qt6::Core
-        Qt6::Widgets
-        Qt6::Test
+    PRIVATE OBS::libobs OBS::obs-frontend-api Qt6::Core Qt6::Widgets Qt6::Test
 )
 add_test(NAME stability_dialog_qtest COMMAND stability_dialog_qtest)
 set_tests_properties(
@@ -214,4 +217,13 @@ if(APPLE)
         stability_dialog_qtest
         PRIVATE ${_obs_test_rpath_link_options}
     )
+    if(DEFINED ENV{QT_TEST_CMAKE_DIR})
+        # QtTest.framework/dylib lives in the aqt install, not .deps.
+        cmake_path(GET Qt6Test_DIR PARENT_PATH _qt_test_cmake_parent)
+        cmake_path(GET _qt_test_cmake_parent PARENT_PATH _qt_test_lib_dir)
+        target_link_options(
+            stability_dialog_qtest
+            PRIVATE "LINKER:-rpath,${_qt_test_lib_dir}"
+        )
+    endif()
 endif()
