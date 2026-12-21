@@ -2,7 +2,10 @@
 #define OBS_SETUP_UI_STABILITY_DIALOG_HPP
 
 #include <QDialog>
+#include <QString>
+#include <optional>
 
+#include "monitoring/monitoring-ladder-state.hpp"
 #include "monitoring/monitoring-monitor.hpp"
 
 class QCheckBox;
@@ -48,11 +51,28 @@ namespace ui {
 class StabilityDialog : public QDialog {
   Q_OBJECT
 public:
+  /** Frontend facts the intro/results depend on. Default-constructed
+   *  = read live from OBS; tests inject values so dialog behavior is
+   *  exercisable headless without an OBS runtime (QTest harness). */
+  struct Environment {
+    bool injected = false;
+    QString profileName;
+    bool advanced = false;
+    bool sharedEncoder = false;
+    QString recordingQuality;
+    std::optional<monitoring::PendingRetest> pending;
+    bool streamingOnlyMode = false;
+  };
+
   explicit StabilityDialog(QWidget *parent = nullptr);
+  StabilityDialog(QWidget *parent, Environment environment);
 
   /** Prepares the intro screen. Call once, right after construction
    *  (the check itself starts from the intro's Start button). */
   void startCheck();
+
+  /** Test seam: present a finished outcome without running a check. */
+  void presentOutcome(const monitoring::TestOutcome &outcome);
 
   /** Esc / window close: closes on the intro/results screens; while
    *  a check runs it means Cancel, not close. */
@@ -79,6 +99,7 @@ private:
                    bool offerFollowUps,
                    const QString &restoreLabel = QString());
 
+  Environment m_environment;
   monitoring::StabilityMonitor m_monitor;
   monitoring::TestOutcome m_lastOutcome;
   QLabel *m_headingLabel = nullptr;
@@ -100,6 +121,8 @@ private:
   QPushButton *m_restoreButton = nullptr;
   QPushButton *m_closeButton = nullptr;
   QTimer *m_uiTimer = nullptr;
+  bool m_introAdvanced = false;
+  bool m_introSharedEncoder = false;
   bool m_running = false;
   bool m_started = false;
   // Progress bookkeeping (from monitor signals; see refreshProgressUi).
