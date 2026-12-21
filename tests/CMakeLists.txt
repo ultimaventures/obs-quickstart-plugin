@@ -204,10 +204,7 @@ target_link_libraries(
     stability_dialog_qtest
     PRIVATE OBS::libobs OBS::obs-frontend-api Qt6::Core Qt6::Widgets Qt6::Test
 )
-add_test(
-    NAME stability_dialog_qtest
-    COMMAND stability_dialog_qtest -v2
-)
+add_test(NAME stability_dialog_qtest COMMAND stability_dialog_qtest -v2)
 set(_qtest_environment "QT_QPA_PLATFORM=offscreen")
 if(DEFINED ENV{QT_TEST_CMAKE_DIR})
     # QT_TEST_CMAKE_DIR is <qt-root>/lib/cmake; platform plugins live
@@ -215,17 +212,10 @@ if(DEFINED ENV{QT_TEST_CMAKE_DIR})
     # Qt6Core.dll copy next to the test exe makes Qt compute its
     # plugin prefix relative to the build tree, where no platforms/
     # directory exists.
-    cmake_path(
-        GET ENV{QT_TEST_CMAKE_DIR}
-        PARENT_PATH
-        _qt_test_lib_parent
-    )
+    set(_qt_test_cmake_dir "$ENV{QT_TEST_CMAKE_DIR}")
+    cmake_path(GET _qt_test_cmake_dir PARENT_PATH _qt_test_lib_parent)
     cmake_path(GET _qt_test_lib_parent PARENT_PATH _qt_test_root)
-    list(
-        APPEND
-        _qtest_environment
-        "QT_PLUGIN_PATH=${_qt_test_root}/plugins"
-    )
+    list(APPEND _qtest_environment "QT_PLUGIN_PATH=${_qt_test_root}/plugins")
 endif()
 set_tests_properties(
     stability_dialog_qtest
@@ -241,8 +231,7 @@ if(WIN32)
     # aqt Qt (matches Qt6Test.dll); fall back to any obs-deps copy.
     set(_qoffscreen_dll "")
     if(DEFINED _qt_test_root)
-        set(
-            _qoffscreen_candidate
+        set(_qoffscreen_candidate
             "${_qt_test_root}/plugins/platforms/qoffscreen.dll"
         )
         if(EXISTS "${_qoffscreen_candidate}")
@@ -266,8 +255,7 @@ if(WIN32)
                 ${CMAKE_COMMAND} -E make_directory
                 "$<TARGET_FILE_DIR:stability_dialog_qtest>/platforms"
             COMMAND
-                ${CMAKE_COMMAND} -E copy_if_different
-                "${_qoffscreen_dll}"
+                ${CMAKE_COMMAND} -E copy_if_different "${_qoffscreen_dll}"
                 "$<TARGET_FILE_DIR:stability_dialog_qtest>/platforms/"
             COMMENT "Staging qoffscreen platform plugin for QTest"
             VERBATIM
