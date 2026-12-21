@@ -77,17 +77,17 @@ jobs:
 
           for config in "${config_data[@]}"; do
             IFS=':' read -r key value <<< "${config}"
-            echo "${key}=${value}" >> $GITHUB_OUTPUT
+            echo "${key}=${value}" >> "$GITHUB_OUTPUT"
           done
-          echo "commitHash=${GITHUB_SHA:0:9}" >> $GITHUB_OUTPUT
+          echo "commitHash=${GITHUB_SHA:0:9}" >> "$GITHUB_OUTPUT"
 
           plugin_name="$(grep 'name' buildspec.json | sed -E -e 's/^.+"name":[^"]+"(.+)",?$/\1/g')"
           plugin_display_name="$(grep 'displayName' buildspec.json | sed -E -e 's/^.+"displayName":[^"]+"(.+)",?$/\1/g' || echo "")"
 
           if [[ "${plugin_display_name}" ]]; then
-            echo "pluginName=${plugin_display_name}" >> $GITHUB_OUTPUT
+            echo "pluginName=${plugin_display_name}" >> "$GITHUB_OUTPUT"
           else
-            echo "pluginName=${plugin_name}" >> $GITHUB_OUTPUT
+            echo "pluginName=${plugin_name}" >> "$GITHUB_OUTPUT"
           fi
 
   macos-build:
@@ -152,8 +152,8 @@ jobs:
           read -r product_name product_version <<< \
             "$(jq -r '. | {name, version} | join(" ")' buildspec.json)"
 
-          print "pluginName=${product_name}" >> $GITHUB_OUTPUT
-          print "pluginVersion=${product_version}" >> $GITHUB_OUTPUT
+          print "pluginName=${product_name}" >> "$GITHUB_OUTPUT"
+          print "pluginVersion=${product_version}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache/restore@v4
         id: ccache-cache
@@ -281,8 +281,8 @@ jobs:
           read -r product_name product_version <<< \
             "$(jq -r '. | {name, version} | join(" ")' buildspec.json)"
 
-          echo "pluginName=${product_name}" >> $GITHUB_OUTPUT
-          echo "pluginVersion=${product_version}" >> $GITHUB_OUTPUT
+          echo "pluginName=${product_name}" >> "$GITHUB_OUTPUT"
+          echo "pluginVersion=${product_version}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache/restore@v4
         id: ccache-cache
@@ -404,7 +404,7 @@ jobs:
           CONFIG: ${{ needs.check-event.outputs.config }}
         run: |
           # Run Tests 🧪
-          ctest --test-dir "$WORKSPACE/build_x64" --output-on-failure -C "$CONFIG"
+          ctest --test-dir "${env:WORKSPACE}/build_x64" --output-on-failure -C "$env:CONFIG"
 
       - name: Package Plugin 📀
         uses: ./.github/actions/package-plugin
