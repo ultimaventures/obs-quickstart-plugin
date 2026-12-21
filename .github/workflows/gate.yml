@@ -16,5 +16,6 @@ permissions:
 jobs:
   gate:
     uses: ultimaventures/pareto-repo-kit/.github/workflows/gate.yml@v0.6.3
-    secrets:
-      GATE_PATTERNS: ${{ secrets.GATE_PATTERNS }}
+    # No secrets: gate takes none (pattern tier local-only).
+    permissions:
+      contents: read
