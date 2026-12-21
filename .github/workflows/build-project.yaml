@@ -1,6 +1,23 @@
 name: Build Project
 on:
   workflow_call:
+    secrets:
+      MACOS_SIGNING_APPLICATION_IDENTITY:
+        required: false
+      MACOS_SIGNING_INSTALLER_IDENTITY:
+        required: false
+      MACOS_SIGNING_CERT:
+        required: false
+      MACOS_SIGNING_CERT_PASSWORD:
+        required: false
+      MACOS_KEYCHAIN_PASSWORD:
+        required: false
+      MACOS_SIGNING_PROVISIONING_PROFILE:
+        required: false
+      MACOS_NOTARIZATION_USERNAME:
+        required: false
+      MACOS_NOTARIZATION_PASSWORD:
+        required: false
     outputs:
       pluginName:
         description: Project name detected by parsing build spec file
@@ -23,10 +40,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Check Event Data ☑️
         id: setup
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.number }}
         run: |
           : Check Event Data ☑️
           if [[ "${RUNNER_DEBUG}" ]]; then set -x; fi
@@ -34,7 +53,7 @@ jobs:
           case "${GITHUB_EVENT_NAME}" in
             pull_request)
               config_data=('codesign:false' 'notarize:false' 'package:false' 'config:RelWithDebInfo')
-              if gh pr view ${{ github.event.number }} --json labels \
+              if gh pr view "$PR_NUMBER" --json labels \
                 | jq -e -r '.labels[] | select(.name == "Seeking Testers")' > /dev/null; then
                 config_data[0]='codesign:true'
                 config_data[2]='package:true'
@@ -58,17 +77,17 @@ jobs:
 
           for config in "${config_data[@]}"; do
             IFS=':' read -r key value <<< "${config}"
-            echo "${key}=${value}" >> $GITHUB_OUTPUT
+            echo "${key}=${value}" >> "$GITHUB_OUTPUT"
           done
-          echo "commitHash=${GITHUB_SHA:0:9}" >> $GITHUB_OUTPUT
+          echo "commitHash=${GITHUB_SHA:0:9}" >> "$GITHUB_OUTPUT"
 
           plugin_name="$(grep 'name' buildspec.json | sed -E -e 's/^.+"name":[^"]+"(.+)",?$/\1/g')"
           plugin_display_name="$(grep 'displayName' buildspec.json | sed -E -e 's/^.+"displayName":[^"]+"(.+)",?$/\1/g' || echo "")"
 
           if [[ "${plugin_display_name}" ]]; then
-            echo "pluginName=${plugin_display_name}" >> $GITHUB_OUTPUT
+            echo "pluginName=${plugin_display_name}" >> "$GITHUB_OUTPUT"
           else
-            echo "pluginName=${plugin_name}" >> $GITHUB_OUTPUT
+            echo "pluginName=${plugin_name}" >> "$GITHUB_OUTPUT"
           fi
 
   macos-build:
@@ -83,6 +102,7 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Sync buildspec version from tag 🏷️
         # The tag is the single source of truth for the release version.
@@ -132,8 +152,8 @@ jobs:
           read -r product_name product_version <<< \
             "$(jq -r '. | {name, version} | join(" ")' buildspec.json)"
 
-          print "pluginName=${product_name}" >> $GITHUB_OUTPUT
-          print "pluginVersion=${product_version}" >> $GITHUB_OUTPUT
+          print "pluginName=${product_name}" >> "$GITHUB_OUTPUT"
+          print "pluginVersion=${product_version}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache/restore@v4
         id: ccache-cache
@@ -171,10 +191,13 @@ jobs:
         # run everywhere so a broken harness fails fast on every leg.
         # The macOS build script only builds the plugin target, so build the
         # test executables here before ctest looks for them.
+        env:
+          WORKSPACE: ${{ github.workspace }}
+          CONFIG: ${{ needs.check-event.outputs.config }}
         run: |
           : Run Tests 🧪
-          cmake --build ${{ github.workspace }}/build_macos --config ${{ needs.check-event.outputs.config }} --target profile_tests settings_tests monitoring_tests
-          ctest --test-dir ${{ github.workspace }}/build_macos --output-on-failure -C ${{ needs.check-event.outputs.config }}
+          cmake --build "$WORKSPACE/build_macos" --config "$CONFIG" --target profile_tests settings_tests monitoring_tests
+          ctest --test-dir "$WORKSPACE/build_macos" --output-on-failure -C "$CONFIG"
 
       - name: Package Plugin 📀
         uses: ./.github/actions/package-plugin
@@ -224,6 +247,7 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Sync buildspec version from tag 🏷️
         # The tag is the single source of truth for the release version.
@@ -257,8 +281,8 @@ jobs:
           read -r product_name product_version <<< \
             "$(jq -r '. | {name, version} | join(" ")' buildspec.json)"
 
-          echo "pluginName=${product_name}" >> $GITHUB_OUTPUT
-          echo "pluginVersion=${product_version}" >> $GITHUB_OUTPUT
+          echo "pluginName=${product_name}" >> "$GITHUB_OUTPUT"
+          echo "pluginVersion=${product_version}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache/restore@v4
         id: ccache-cache
@@ -275,9 +299,11 @@ jobs:
           config: ${{ needs.check-event.outputs.config }}
 
       - name: Run Tests 🧪
+        env:
+          WORKSPACE: ${{ github.workspace }}
         run: |
           : Run Tests 🧪
-          ctest --test-dir ${{ github.workspace }}/build_x86_64 --output-on-failure
+          ctest --test-dir "$WORKSPACE/build_x86_64" --output-on-failure
 
       - name: Package Plugin 📀
         uses: ./.github/actions/package-plugin
@@ -323,6 +349,7 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Sync buildspec version from tag 🏷️
         # The tag is the single source of truth for the release version.
@@ -372,9 +399,12 @@ jobs:
         # Load-bearing for the UTF-8 path tests: on Windows,
         # path(std::string) decodes with the ANSI code page, so only this
         # leg can catch a regression to locale-decoded path construction.
+        env:
+          WORKSPACE: ${{ github.workspace }}
+          CONFIG: ${{ needs.check-event.outputs.config }}
         run: |
           # Run Tests 🧪
-          ctest --test-dir ${{ github.workspace }}/build_x64 --output-on-failure -C ${{ needs.check-event.outputs.config }}
+          ctest --test-dir "${env:WORKSPACE}/build_x64" --output-on-failure -C "$env:CONFIG"
 
       - name: Package Plugin 📀
         uses: ./.github/actions/package-plugin
