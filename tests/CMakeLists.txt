@@ -115,7 +115,8 @@ if(WIN32)
         COMMAND
             ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_RUNTIME_DLLS:profile_tests>
-            $<TARGET_RUNTIME_DLLS:settings_tests> ${_obs_test_dlls}
+            $<TARGET_RUNTIME_DLLS:settings_tests>
+            $<TARGET_RUNTIME_DLLS:stability_dialog_qtest> ${_obs_test_dlls}
             "$<TARGET_FILE_DIR:profile_tests>"
         COMMAND_EXPAND_LISTS
         COMMENT "Staging runtime DLLs for unit tests"
@@ -168,4 +169,49 @@ if(APPLE)
     endforeach()
     target_link_options(profile_tests PRIVATE ${_obs_test_rpath_link_options})
     target_link_options(settings_tests PRIVATE ${_obs_test_rpath_link_options})
+endif()
+
+# QTest harness for the stability dialog: real dialog TU, injected
+# frontend seam, stubbed collaborators (see the test TU). Runs
+# headless via QT_QPA_PLATFORM=offscreen (set as a test property so
+# every CI runner exercises the same path).
+find_package(Qt6 COMPONENTS Test REQUIRED)
+add_executable(
+    stability_dialog_qtest
+    ${CMAKE_CURRENT_LIST_DIR}/stability_dialog_qtest.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/stability-dialog.cpp
+    ${PROJECT_SOURCE_DIR}/src/monitoring/monitoring-module.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/stability-dialog.hpp
+    ${PROJECT_SOURCE_DIR}/src/monitoring/monitoring-monitor.hpp
+)
+set_target_properties(
+    stability_dialog_qtest
+    PROPERTIES AUTOMOC ON
+)
+target_include_directories(
+    stability_dialog_qtest
+    PRIVATE ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(
+    stability_dialog_qtest
+    PRIVATE
+        OBS::libobs
+        OBS::obs-frontend-api
+        Qt6::Core
+        Qt6::Widgets
+        Qt6::Test
+)
+add_test(NAME stability_dialog_qtest COMMAND stability_dialog_qtest)
+set_tests_properties(
+    stability_dialog_qtest
+    PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)
+if(WIN32)
+    add_dependencies(stability_dialog_qtest stage_test_runtime_dlls)
+endif()
+if(APPLE)
+    target_link_options(
+        stability_dialog_qtest
+        PRIVATE ${_obs_test_rpath_link_options}
+    )
 endif()
