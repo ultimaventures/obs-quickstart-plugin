@@ -507,7 +507,7 @@ public:
 This plugin is built using the [OBS Plugin Template](https://github.com/obsproject/obs-plugintemplate) as a foundation, with the following customizations:
 
 - Extended directory structure for modular architecture
-- GitLab CI/CD instead of GitHub Actions
+- GitHub Actions CI (GitHub is the canonical repo since 2026-12-16)
 - Custom module organization (detection, profile, settings, etc.)
 - Qt wizard UI integration
 

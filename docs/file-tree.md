@@ -1,7 +1,6 @@
 > 📂 **[obs-quickstart-plugin](.)/**
 > - 📄 [.envrc](.envrc)
 > - 📄 [.gitignore](.gitignore)
-> - ⚙️ [.gitlab-ci.yml](.gitlab-ci.yml)
 > - 📄 [CMakeLists.txt](CMakeLists.txt)
 > - 🗒️ [CMakePresets.json](CMakePresets.json)
 > - 📜 [LICENSE](LICENSE)
