@@ -13,6 +13,10 @@
 # uses open-source code to train its systems.
 language: "en-US"
 reviews:
+  # Keep the high-level summary inside the walkthrough comment.
+  # Default (false) appends it to the PR description — a WRITE to
+  # the PR body, which breaks the comments-only rule above.
+  high_level_summary_in_walkthrough: true
   auto_review:
     enabled: true
     drafts: false
