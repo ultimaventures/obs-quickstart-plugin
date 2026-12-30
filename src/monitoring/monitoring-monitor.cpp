@@ -112,10 +112,35 @@ std::string StabilityMonitor::remuxSiblingPath() const {
   return fs::u8path(m_testFilePath).replace_extension(".mp4").u8string();
 }
 
+std::string StabilityMonitor::resolvedTestFilePath() const {
+  if (m_testFilePath.empty() || fileExists(m_testFilePath))
+    return m_testFilePath;
+  const fs::path named = fs::u8path(m_testFilePath);
+  std::error_code ec;
+  std::string found;
+  for (const auto &entry :
+       fs::directory_iterator(named.parent_path(), ec)) {
+    std::error_code ec2;
+    if (!entry.is_regular_file(ec2))
+      continue;
+    const fs::path candidate = entry.path();
+    if (candidate.stem() != named.stem())
+      continue;
+    if (m_dirSnapshotTaken &&
+        m_dirNamesAtStart.count(candidate.filename().u8string()) > 0)
+      continue; // predates the test: the user's file, never ours
+    if (!found.empty())
+      return m_testFilePath; // ambiguous: report-only
+    found = candidate.u8string();
+  }
+  return found.empty() ? m_testFilePath : found;
+}
+
 std::map<std::string, uint64_t> StabilityMonitor::trackedFiles() const {
   std::map<std::string, uint64_t> files;
-  if (!m_testFilePath.empty() && fileExists(m_testFilePath))
-    files[m_testFilePath] = fileSizeOrZero(m_testFilePath);
+  const std::string resolved = resolvedTestFilePath();
+  if (!resolved.empty() && fileExists(resolved))
+    files[resolved] = fileSizeOrZero(resolved);
   const std::string sibling = remuxSiblingPath();
   if (!sibling.empty() && sibling != m_testFilePath && fileExists(sibling))
     files[sibling] = fileSizeOrZero(sibling);
@@ -659,9 +684,31 @@ void StabilityMonitor::performCleanup(bool mayDelete) {
       return;
     }
     if (!mayDelete) {
-      // Settle policy said leave everything (timeout, or a cancel
-      // without full quiet evidence), or this mode is report-only:
-      // report, touch nothing.
+      // Retained, proven test-created recording: rename it to an
+      // obviously-a-test-file name so it is identifiable later.
+      // Pre-existing user files (planAllows=false) are never renamed.
+      if (isPrimary && planAllows) {
+        const fs::path from = fs::u8path(path);
+        const QString stamp =
+            QDateTime::currentDateTime().toString("yyyy-MM-dd-HHmmss");
+        fs::path to = from.parent_path() /
+                      fs::u8path("quickstart-stability-check-" +
+                                 stamp.toStdString() +
+                                 from.extension().u8string());
+        std::error_code ec;
+        for (int n = 2; fs::exists(to, ec); ++n)
+          to = from.parent_path() /
+               fs::u8path("quickstart-stability-check-" +
+                          stamp.toStdString() + "-" + std::to_string(n) +
+                          from.extension().u8string());
+        fs::rename(from, to, ec);
+        if (!ec) {
+          m_cleanupNotes.push_back("Left in place, renamed so you can "
+                                   "find it: " +
+                                   to.u8string());
+          return;
+        }
+      }
       m_cleanupNotes.push_back("Left in place: " + path);
       return;
     }
@@ -689,10 +736,18 @@ void StabilityMonitor::performCleanup(bool mayDelete) {
           "nothing was deleted automatically. Check your recording "
           "folder for a short test recording from just now.");
     } else {
-      const CleanupPlan plan =
+      CleanupPlan plan =
           planCleanup(m_fallbackMode, !m_testFilePath.empty(),
                       m_recordingExistedAtStart, m_siblingExistedAtStart);
-      handle(m_testFilePath, plan.deleteRecording, true, deletedRecording);
+      // Extension-resolved file proven new by the snapshot is ours
+      // even when a same-stem file with the named extension predated
+      // the test.
+      const std::string resolved = resolvedTestFilePath();
+      if (resolved != m_testFilePath && m_dirSnapshotTaken &&
+          m_dirNamesAtStart.count(
+              fs::u8path(resolved).filename().u8string()) == 0)
+        plan.deleteRecording = true;
+      handle(resolved, plan.deleteRecording, true, deletedRecording);
       const std::string sibling = remuxSiblingPath();
       if (!sibling.empty() && sibling != m_testFilePath)
         handle(sibling, plan.deleteRemuxSibling, false, deletedSibling);

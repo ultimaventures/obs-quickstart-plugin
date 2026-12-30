@@ -254,6 +254,13 @@ private:
   /** The exact cleanup candidates for this attempt, path -> size. */
   std::map<std::string, uint64_t> trackedFiles() const;
   std::string remuxSiblingPath() const;
+  /** Extension-agnostic identity: OBS may write a different
+   *  container than the output path names (lossless recording is
+   *  .avi even when the configured path says .mkv). When the named
+   *  path is absent, a single new same-stem file in the snapshot
+   *  directory is the test recording; ambiguity resolves to the
+   *  named path (report-only, never guess-delete). */
+  std::string resolvedTestFilePath() const;
   /** SimpleOutput/FilePath, or "" when the profile has none saved. */
   std::string recordingDirectory() const;
   bool frontendExpected() const { return m_mode != Mode::StreamingOnly; }
