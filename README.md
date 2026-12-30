@@ -95,6 +95,26 @@ cmake -B build
 cmake --build build
 ```
 
+The dialog tests (`stability_dialog_qtest`) need Qt Test. Ubuntu's
+system Qt includes it; the obs-deps prebuilt Qt used on Windows/macOS
+does not, so install a matching Qt 6.8.3 qtbase (which contains
+QtTest) with [aqtinstall](https://github.com/miurahr/aqtinstall) and
+point `QT_TEST_CMAKE_DIR` at its `lib/cmake` before configuring —
+the same setup CI uses:
+
+```bash
+pip install aqtinstall
+# macOS:
+aqt install-qt mac desktop 6.8.3 clang_64 --archives qtbase --outputdir .qt-test
+export QT_TEST_CMAKE_DIR="$PWD/.qt-test/6.8.3/macos/lib/cmake"
+# Windows (PowerShell):
+# aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 --archives qtbase --outputdir .qt-test
+# $env:QT_TEST_CMAKE_DIR = "$PWD\.qt-test\6.8.3\msvc2022_64\lib\cmake"
+cmake -B build
+cmake --build build
+ctest --test-dir build -R stability_dialog_qtest
+```
+
 See [docs/architecture.md](docs/architecture.md) for how it's put
 together and [docs/user-flow-map.md](docs/user-flow-map.md) for the
 end-to-end user journey.

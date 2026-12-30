@@ -115,7 +115,8 @@ if(WIN32)
         COMMAND
             ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_RUNTIME_DLLS:profile_tests>
-            $<TARGET_RUNTIME_DLLS:settings_tests> ${_obs_test_dlls}
+            $<TARGET_RUNTIME_DLLS:settings_tests>
+            $<TARGET_RUNTIME_DLLS:stability_dialog_qtest> ${_obs_test_dlls}
             "$<TARGET_FILE_DIR:profile_tests>"
         COMMAND_EXPAND_LISTS
         COMMENT "Staging runtime DLLs for unit tests"
@@ -168,4 +169,121 @@ if(APPLE)
     endforeach()
     target_link_options(profile_tests PRIVATE ${_obs_test_rpath_link_options})
     target_link_options(settings_tests PRIVATE ${_obs_test_rpath_link_options})
+endif()
+
+# QTest harness for the stability dialog: real dialog TU, injected
+# frontend seam, stubbed collaborators (see the test TU). Runs
+# headless via QT_QPA_PLATFORM=offscreen where the Qt build ships
+# that plugin; Windows uses qwindows (see below).
+# The obs-deps prebuilt Qt (Windows/macOS) ships without the Test
+# module; CI installs matching Qt 6.8.3 qtbase via aqt and points
+# QT_TEST_CMAKE_DIR at its lib/cmake. Ubuntu's system Qt has Test.
+if(DEFINED ENV{QT_TEST_CMAKE_DIR})
+    find_package(
+        Qt6Test
+        REQUIRED
+        HINTS "$ENV{QT_TEST_CMAKE_DIR}"
+        NO_DEFAULT_PATH
+    )
+else()
+    find_package(Qt6 COMPONENTS Test REQUIRED)
+endif()
+add_executable(
+    stability_dialog_qtest
+    ${CMAKE_CURRENT_LIST_DIR}/stability_dialog_qtest.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/stability-dialog.cpp
+    ${PROJECT_SOURCE_DIR}/src/monitoring/monitoring-module.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/stability-dialog.hpp
+    ${PROJECT_SOURCE_DIR}/src/monitoring/monitoring-monitor.hpp
+)
+set_target_properties(stability_dialog_qtest PROPERTIES AUTOMOC ON)
+target_include_directories(
+    stability_dialog_qtest
+    PRIVATE ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(
+    stability_dialog_qtest
+    PRIVATE OBS::libobs OBS::obs-frontend-api Qt6::Core Qt6::Widgets Qt6::Test
+)
+add_test(NAME stability_dialog_qtest COMMAND stability_dialog_qtest -v2)
+if(WIN32)
+    # Windows runs against the obs-deps Qt DLLs, whose plugins
+    # directory ships no qoffscreen (the configure-time glob for it
+    # came up empty and fell back to the aqt copy), and the aqt
+    # qoffscreen is build-key-incompatible with the obs-deps Qt
+    # build, so offscreen left QApplication blocked on Qt's
+    # platform-error dialog until the ctest timeout. Use the
+    # obs-deps qwindows plugin instead; CI runners have a desktop
+    # session, and the test makes no offscreen-specific calls.
+    set(_qtest_environment "QT_QPA_PLATFORM=windows")
+else()
+    set(_qtest_environment "QT_QPA_PLATFORM=offscreen")
+endif()
+if(DEFINED ENV{QT_TEST_CMAKE_DIR})
+    # QT_TEST_CMAKE_DIR is <qt-root>/lib/cmake; platform plugins live
+    # in <qt-root>/plugins. Point Qt at them explicitly: the staged
+    # Qt6Core.dll copy next to the test exe makes Qt compute its
+    # plugin prefix relative to the build tree, where no platforms/
+    # directory exists.
+    set(_qt_test_cmake_dir "$ENV{QT_TEST_CMAKE_DIR}")
+    cmake_path(GET _qt_test_cmake_dir PARENT_PATH _qt_test_lib_parent)
+    cmake_path(GET _qt_test_lib_parent PARENT_PATH _qt_test_root)
+    set(_qtest_plugin_path "${_qt_test_root}/plugins")
+    if(WIN32)
+        # Windows: the test exe runs against the obs-deps Qt DLLs
+        # staged next to it, and platform plugins use Qt private
+        # APIs gated by a build key, so the aqt qoffscreen.dll can
+        # be rejected as incompatible with the obs-deps Qt build
+        # (same 6.8.3, different configure flags) -- QApplication
+        # then blocks on Qt's platform-error dialog and ctest
+        # times out with no output. Prefer the obs-deps Qt's own
+        # plugins, which match the DLLs actually loaded; aqt is
+        # only needed for Qt6Test.dll, a plain library.
+        file(
+            GLOB _obs_qt_plugin_dirs
+            "${PROJECT_SOURCE_DIR}/.deps/obs-deps-qt6-*/plugins"
+        )
+        if(_obs_qt_plugin_dirs)
+            list(GET _obs_qt_plugin_dirs 0 _qtest_plugin_path)
+        endif()
+        # Make any remaining plugin-load failure diagnosable from
+        # the CI log instead of a silent timeout.
+        list(APPEND _qtest_environment "QT_DEBUG_PLUGINS=1")
+    endif()
+    message(STATUS "QTest QT_PLUGIN_PATH=${_qtest_plugin_path}")
+    list(APPEND _qtest_environment "QT_PLUGIN_PATH=${_qtest_plugin_path}")
+endif()
+set_tests_properties(
+    stability_dialog_qtest
+    PROPERTIES ENVIRONMENT "${_qtest_environment}" TIMEOUT 120
+)
+if(WIN32)
+    add_dependencies(stability_dialog_qtest stage_test_runtime_dlls)
+    # No qoffscreen staging: obs-deps ships none and the aqt copy is
+    # build-key-incompatible (see QT_QPA_PLATFORM above). qwindows
+    # loads from QT_PLUGIN_PATH; list what obs-deps actually ships
+    # so a platform failure is diagnosable from the configure log.
+    file(
+        GLOB _obs_qt_platform_plugins
+        "${PROJECT_SOURCE_DIR}/.deps/obs-deps-qt6-*/plugins/platforms/*"
+    )
+    message(
+        STATUS
+        "QTest obs-deps platform plugins: ${_obs_qt_platform_plugins}"
+    )
+endif()
+if(APPLE)
+    target_link_options(
+        stability_dialog_qtest
+        PRIVATE ${_obs_test_rpath_link_options}
+    )
+    if(DEFINED ENV{QT_TEST_CMAKE_DIR})
+        # QtTest.framework/dylib lives in the aqt install, not .deps.
+        cmake_path(GET Qt6Test_DIR PARENT_PATH _qt_test_cmake_parent)
+        cmake_path(GET _qt_test_cmake_parent PARENT_PATH _qt_test_lib_dir)
+        target_link_options(
+            stability_dialog_qtest
+            PRIVATE "LINKER:-rpath,${_qt_test_lib_dir}"
+        )
+    endif()
 endif()

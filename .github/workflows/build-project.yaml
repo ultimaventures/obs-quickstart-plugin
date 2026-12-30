@@ -177,6 +177,17 @@ jobs:
           notarizationUser: ${{ secrets.MACOS_NOTARIZATION_USERNAME }}
           notarizationPassword: ${{ secrets.MACOS_NOTARIZATION_PASSWORD }}
 
+      - name: Install Qt Test 🧪
+        # obs-deps prebuilt Qt has no Test module; install matching
+        # Qt 6.8.3 qtbase (contains QtTest) for the QTest harness.
+        shell: bash
+        env:
+          WORKSPACE: ${{ github.workspace }}
+        run: |
+          pip install --quiet aqtinstall
+          aqt install-qt mac desktop 6.8.3 clang_64 --archives qtbase --outputdir "$WORKSPACE/.qt-test"
+          echo "QT_TEST_CMAKE_DIR=$WORKSPACE/.qt-test/6.8.3/macos/lib/cmake" >> "$GITHUB_ENV"
+
       - name: Build Plugin 🧱
         uses: ./.github/actions/build-plugin
         with:
@@ -196,7 +207,7 @@ jobs:
           CONFIG: ${{ needs.check-event.outputs.config }}
         run: |
           : Run Tests 🧪
-          cmake --build "$WORKSPACE/build_macos" --config "$CONFIG" --target profile_tests settings_tests monitoring_tests
+          cmake --build "$WORKSPACE/build_macos" --config "$CONFIG" --target profile_tests settings_tests monitoring_tests stability_dialog_qtest
           ctest --test-dir "$WORKSPACE/build_macos" --output-on-failure -C "$CONFIG"
 
       - name: Package Plugin 📀
@@ -388,6 +399,17 @@ jobs:
 
           "pluginName=${ProductName}" >> $env:GITHUB_OUTPUT
           "pluginVersion=${ProductVersion}" >> $env:GITHUB_OUTPUT
+
+      - name: Install Qt Test 🧪
+        # obs-deps prebuilt Qt has no Test module; install matching
+        # Qt 6.8.3 qtbase (contains QtTest) for the QTest harness.
+        shell: pwsh
+        env:
+          WORKSPACE: ${{ github.workspace }}
+        run: |
+          pip install --quiet aqtinstall
+          aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 --archives qtbase --outputdir "${env:WORKSPACE}/.qt-test"
+          "QT_TEST_CMAKE_DIR=${env:WORKSPACE}/.qt-test/6.8.3/msvc2022_64/lib/cmake" >> $env:GITHUB_ENV
 
       - name: Build Plugin 🧱
         uses: ./.github/actions/build-plugin
