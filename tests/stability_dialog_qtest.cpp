@@ -166,9 +166,16 @@ private slots:
   void cancelOnIntroRejects() {
     StabilityDialog dialog(nullptr, env());
     dialog.show();
+    QVERIFY(dialog.isVisible());
+    // result() starts at 0 == Rejected, so asserting it alone is
+    // vacuous; the finished signal + visibility prove Cancel closed it.
+    QSignalSpy finished(&dialog, &QDialog::finished);
     QTest::mouseClick(child<QPushButton>(dialog, "cancelButton"),
                       Qt::LeftButton);
-    QCOMPARE(dialog.result(), static_cast<int>(QDialog::Rejected));
+    QCOMPARE(finished.count(), 1);
+    QCOMPARE(finished.at(0).at(0).toInt(),
+             static_cast<int>(QDialog::Rejected));
+    QVERIFY(!dialog.isVisible());
   }
 
   void stableResults() {
