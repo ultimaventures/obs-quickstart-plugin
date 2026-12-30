@@ -124,12 +124,19 @@ TestFileResolution StabilityMonitor::testFileResolution() const {
     std::error_code ec;
     fs::directory_iterator it(named.parent_path(), ec);
     const fs::directory_iterator end;
+    bool unknownEntry = false;
     for (; !ec && it != end; it.increment(ec)) {
       std::error_code ec2;
-      if (it->is_regular_file(ec2))
+      if (it->is_regular_file(ec2)) {
         entries.push_back(it->path().filename().u8string());
+      } else if (ec2 && ec2 != std::errc::no_such_file_or_directory) {
+        // Status unknown (permission, I/O): this entry might be a
+        // second same-stem candidate. Discarding it would let
+        // partial evidence establish a unique candidate.
+        unknownEntry = true;
+      }
     }
-    if (ec) {
+    if (ec || unknownEntry) {
       TestFileResolution result;
       result.kind = TestFileResolution::Kind::Ambiguous;
       result.path = m_testFilePath;
@@ -312,12 +319,20 @@ void StabilityMonitor::beginAttempt() {
     std::error_code ec;
     fs::directory_iterator it(fs::u8path(dir), ec);
     const fs::directory_iterator end;
+    bool unknownEntry = false;
     for (; !ec && it != end; it.increment(ec)) {
+      // Record every entry name, whatever its type or status: a
+      // name present now predates the test even if it later
+      // becomes a regular file.
+      m_dirNamesAtStart.insert(it->path().filename().u8string());
       std::error_code ec2;
-      if (it->is_regular_file(ec2))
-        m_dirNamesAtStart.insert(it->path().filename().u8string());
+      if (!it->is_regular_file(ec2) && ec2 &&
+          ec2 != std::errc::no_such_file_or_directory)
+        unknownEntry = true;
     }
-    m_dirSnapshotTaken = !ec;
+    // Unknown status is partial evidence: stand cleanup down
+    // rather than treat the snapshot as complete.
+    m_dirSnapshotTaken = !ec && !unknownEntry;
   }
   m_attemptClock.restart();
 
