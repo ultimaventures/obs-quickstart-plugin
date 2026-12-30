@@ -116,12 +116,24 @@ TestFileResolution StabilityMonitor::testFileResolution() const {
   std::vector<std::string> entries;
   if (!m_testFilePath.empty() && !fileExists(m_testFilePath)) {
     const fs::path named = fs::u8path(m_testFilePath);
+    // Error-code iteration throughout: the range-for increment
+    // throws on an iteration-time I/O error, which would escape
+    // the timer callback. A failed listing is partial evidence —
+    // it must not establish a unique candidate, so stand cleanup
+    // down as Ambiguous (delete/rename none, sibling included).
     std::error_code ec;
-    for (const auto &entry :
-         fs::directory_iterator(named.parent_path(), ec)) {
+    fs::directory_iterator it(named.parent_path(), ec);
+    const fs::directory_iterator end;
+    for (; !ec && it != end; it.increment(ec)) {
       std::error_code ec2;
-      if (entry.is_regular_file(ec2))
-        entries.push_back(entry.path().filename().u8string());
+      if (it->is_regular_file(ec2))
+        entries.push_back(it->path().filename().u8string());
+    }
+    if (ec) {
+      TestFileResolution result;
+      result.kind = TestFileResolution::Kind::Ambiguous;
+      result.path = m_testFilePath;
+      return result;
     }
   }
   return selectTestFile(m_testFilePath, fileExists(m_testFilePath), entries,
@@ -689,7 +701,17 @@ void StabilityMonitor::performCleanup(bool mayDelete) {
       // Advanced report-only mode renames nothing (report means
       // report), and a still-active recording is never renamed
       // under OBS.
+      // A pending auto-remux still needs the original path: OBS
+      // queues remuxing after RecordingStop, so a settle-time
+      // cancel can reach here before it opens the file. Only a
+      // sibling that appeared during this attempt proves the
+      // remux already opened the original; a pre-existing sibling
+      // proves nothing. Otherwise leave the name alone.
+      const bool remuxMayStillNeedOriginal =
+          m_siblingExpected &&
+          (m_siblingExistedAtStart || !fileExists(remuxSiblingPath()));
       if (isPrimary && planAllows && !m_forceReportOnly &&
+          !remuxMayStillNeedOriginal &&
           !(frontendExpected() && obs_frontend_recording_active())) {
         const fs::path from = fs::u8path(path);
         const QString stamp =
@@ -702,8 +724,7 @@ void StabilityMonitor::performCleanup(bool mayDelete) {
         for (int n = 1; n < 100; ++n) {
           const fs::path to =
               from.parent_path() /
-              fs::u8path("quickstart-stability-check-" +
-                         stamp.toStdString() +
+              fs::u8path("quickstart-stability-check-" + stamp.toStdString() +
                          (n > 1 ? "-" + std::to_string(n) : "") +
                          from.extension().u8string());
           std::error_code ec;
@@ -761,19 +782,28 @@ void StabilityMonitor::performCleanup(bool mayDelete) {
         // Identity unproven (e.g. lossless .avi plus remux .mp4):
         // name every candidate, delete and rename none — the
         // sibling stands down too, since it may be one of them.
+        // Scoped to the candidates: Combined-mode probe cleanup
+        // below may still delete the streaming probe, so a blanket
+        // "nothing was deleted" would contradict that note. An
+        // empty candidate list means the directory listing itself
+        // failed (see testFileResolution).
         m_cleanupNotes.push_back(
-            "The test recording could not be identified with "
-            "certainty, so nothing was deleted automatically. "
-            "Possible test files: " +
-            joinNames(resolution.candidates));
+            resolution.candidates.empty()
+                ? "The test recording could not be identified with "
+                  "certainty, so none of the possible test files "
+                  "were deleted or renamed. Check your recording "
+                  "folder for a short test recording from just now."
+                : "The test recording could not be identified with "
+                  "certainty, so none of these files were deleted "
+                  "or renamed. Possible test files: " +
+                      joinNames(resolution.candidates));
       } else {
         if (resolution.kind == TestFileResolution::Kind::Resolved &&
             m_dirSnapshotTaken &&
             m_dirNamesAtStart.count(
                 fs::u8path(resolution.path).filename().u8string()) == 0)
           plan.deleteRecording = true;
-        handle(resolution.path, plan.deleteRecording, true,
-               deletedRecording);
+        handle(resolution.path, plan.deleteRecording, true, deletedRecording);
         const std::string sibling = remuxSiblingPath();
         if (!sibling.empty() && sibling != m_testFilePath)
           handle(sibling, plan.deleteRemuxSibling, false, deletedSibling);
