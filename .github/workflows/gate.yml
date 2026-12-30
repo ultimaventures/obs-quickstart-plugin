@@ -1,0 +1,21 @@
+name: Gate
+
+# Thin caller — all logic lives in the tooling repo's reusable workflow.
+# Bump the pinned tooling version deliberately, like any dependency pin.
+# Project CI (format check, 3-OS build) stays in pr-pull.yaml; this gate
+# is advisory alongside it until required checks are ruled on.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    uses: ultimaventures/pareto-repo-kit/.github/workflows/gate.yml@v0.6.3
+    # No secrets: gate takes none (pattern tier local-only).
+    permissions:
+      contents: read
