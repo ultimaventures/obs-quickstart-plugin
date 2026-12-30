@@ -586,3 +586,60 @@ TEST(RecordingPresetGoverned, KeylessFamiliesNeverGoverned) {
   EXPECT_FALSE(
       recordingPresetGovernedByConfig(EncoderFamily::Unknown, "Stream"));
 }
+
+// ---- selectTestFile ----
+
+TEST(SelectTestFile, NamedPathExistsWins) {
+  const auto r = selectTestFile("/rec/test.mkv", true, {"test.avi"}, {},
+                                true);
+  EXPECT_EQ(r.kind, TestFileResolution::Kind::Named);
+  EXPECT_EQ(r.path, "/rec/test.mkv");
+}
+
+TEST(SelectTestFile, SingleNewSameStemResolves) {
+  const auto r = selectTestFile("/rec/test.mkv", false,
+                                {"test.avi", "other.mp4"}, {"other.mp4"},
+                                true);
+  EXPECT_EQ(r.kind, TestFileResolution::Kind::Resolved);
+  EXPECT_EQ(r.path, "/rec/test.avi");
+}
+
+TEST(SelectTestFile, SnapshotExcludesPreexistingSameStem) {
+  const auto r = selectTestFile("/rec/test.mkv", false,
+                                {"test.mp4", "test.avi"}, {"test.mp4"},
+                                true);
+  EXPECT_EQ(r.kind, TestFileResolution::Kind::Resolved);
+  EXPECT_EQ(r.path, "/rec/test.avi");
+}
+
+TEST(SelectTestFile, TwoNewSameStemIsAmbiguous) {
+  // Lossless .avi plus its remux .mp4: identity unproven.
+  const auto r = selectTestFile("/rec/test.mkv", false,
+                                {"test.mp4", "test.avi"}, {}, true);
+  EXPECT_EQ(r.kind, TestFileResolution::Kind::Ambiguous);
+  ASSERT_EQ(r.candidates.size(), 2u);
+  EXPECT_EQ(r.candidates[0], "/rec/test.avi");
+  EXPECT_EQ(r.candidates[1], "/rec/test.mp4");
+}
+
+TEST(SelectTestFile, NoSnapshotCountsPreexistingAsCandidate) {
+  const auto r = selectTestFile("/rec/test.mkv", false, {"test.avi"},
+                                {"test.avi"}, false);
+  EXPECT_EQ(r.kind, TestFileResolution::Kind::Resolved);
+  EXPECT_EQ(r.path, "/rec/test.avi");
+}
+
+TEST(SelectTestFile, NoCandidateIsNotFound) {
+  const auto r = selectTestFile("/rec/test.mkv", false, {"other.avi"},
+                                {}, true);
+  EXPECT_EQ(r.kind, TestFileResolution::Kind::NotFound);
+  EXPECT_EQ(r.path, "/rec/test.mkv");
+  EXPECT_TRUE(r.candidates.empty());
+}
+
+TEST(SelectTestFile, StemMustMatchExactly) {
+  const auto r = selectTestFile("/rec/test.mkv", false,
+                                {"test2.avi", "test.backup.avi"}, {},
+                                true);
+  EXPECT_EQ(r.kind, TestFileResolution::Kind::NotFound);
+}

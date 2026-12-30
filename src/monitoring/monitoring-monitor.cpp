@@ -112,35 +112,34 @@ std::string StabilityMonitor::remuxSiblingPath() const {
   return fs::u8path(m_testFilePath).replace_extension(".mp4").u8string();
 }
 
-std::string StabilityMonitor::resolvedTestFilePath() const {
-  if (m_testFilePath.empty() || fileExists(m_testFilePath))
-    return m_testFilePath;
-  const fs::path named = fs::u8path(m_testFilePath);
-  std::error_code ec;
-  std::string found;
-  for (const auto &entry :
-       fs::directory_iterator(named.parent_path(), ec)) {
-    std::error_code ec2;
-    if (!entry.is_regular_file(ec2))
-      continue;
-    const fs::path candidate = entry.path();
-    if (candidate.stem() != named.stem())
-      continue;
-    if (m_dirSnapshotTaken &&
-        m_dirNamesAtStart.count(candidate.filename().u8string()) > 0)
-      continue; // predates the test: the user's file, never ours
-    if (!found.empty())
-      return m_testFilePath; // ambiguous: report-only
-    found = candidate.u8string();
+TestFileResolution StabilityMonitor::testFileResolution() const {
+  std::vector<std::string> entries;
+  if (!m_testFilePath.empty() && !fileExists(m_testFilePath)) {
+    const fs::path named = fs::u8path(m_testFilePath);
+    std::error_code ec;
+    for (const auto &entry :
+         fs::directory_iterator(named.parent_path(), ec)) {
+      std::error_code ec2;
+      if (entry.is_regular_file(ec2))
+        entries.push_back(entry.path().filename().u8string());
+    }
   }
-  return found.empty() ? m_testFilePath : found;
+  return selectTestFile(m_testFilePath, fileExists(m_testFilePath), entries,
+                        m_dirNamesAtStart, m_dirSnapshotTaken);
 }
 
 std::map<std::string, uint64_t> StabilityMonitor::trackedFiles() const {
   std::map<std::string, uint64_t> files;
-  const std::string resolved = resolvedTestFilePath();
-  if (!resolved.empty() && fileExists(resolved))
-    files[resolved] = fileSizeOrZero(resolved);
+  const TestFileResolution resolution = testFileResolution();
+  if (resolution.kind == TestFileResolution::Kind::Ambiguous) {
+    // Track every candidate so settling still waits for quiet;
+    // cleanup will report them and delete none.
+    for (const std::string &candidate : resolution.candidates)
+      if (fileExists(candidate))
+        files[candidate] = fileSizeOrZero(candidate);
+  } else if (!resolution.path.empty() && fileExists(resolution.path)) {
+    files[resolution.path] = fileSizeOrZero(resolution.path);
+  }
   const std::string sibling = remuxSiblingPath();
   if (!sibling.empty() && sibling != m_testFilePath && fileExists(sibling))
     files[sibling] = fileSizeOrZero(sibling);
@@ -686,27 +685,42 @@ void StabilityMonitor::performCleanup(bool mayDelete) {
     if (!mayDelete) {
       // Retained, proven test-created recording: rename it to an
       // obviously-a-test-file name so it is identifiable later.
-      // Pre-existing user files (planAllows=false) are never renamed.
-      if (isPrimary && planAllows) {
+      // Pre-existing user files (planAllows=false) are never renamed,
+      // Advanced report-only mode renames nothing (report means
+      // report), and a still-active recording is never renamed
+      // under OBS.
+      if (isPrimary && planAllows && !m_forceReportOnly &&
+          !(frontendExpected() && obs_frontend_recording_active())) {
         const fs::path from = fs::u8path(path);
         const QString stamp =
             QDateTime::currentDateTime().toString("yyyy-MM-dd-HHmmss");
-        fs::path to = from.parent_path() /
-                      fs::u8path("quickstart-stability-check-" +
-                                 stamp.toStdString() +
-                                 from.extension().u8string());
-        std::error_code ec;
-        for (int n = 2; fs::exists(to, ec); ++n)
-          to = from.parent_path() /
-               fs::u8path("quickstart-stability-check-" +
-                          stamp.toStdString() + "-" + std::to_string(n) +
-                          from.extension().u8string());
-        fs::rename(from, to, ec);
-        if (!ec) {
-          m_cleanupNotes.push_back("Left in place, renamed so you can "
-                                   "find it: " +
-                                   to.u8string());
-          return;
+        // link-then-unlink, not rename: create_hard_link fails if
+        // the destination exists, so a file appearing at the target
+        // name between check and rename is never overwritten
+        // (fs::rename would replace it on POSIX). Same directory,
+        // so the link is always on one filesystem.
+        for (int n = 1; n < 100; ++n) {
+          const fs::path to =
+              from.parent_path() /
+              fs::u8path("quickstart-stability-check-" +
+                         stamp.toStdString() +
+                         (n > 1 ? "-" + std::to_string(n) : "") +
+                         from.extension().u8string());
+          std::error_code ec;
+          fs::create_hard_link(from, to, ec);
+          if (ec == std::errc::file_exists)
+            continue;
+          if (ec)
+            break;
+          std::error_code ec2;
+          if (fs::remove(from, ec2)) {
+            m_cleanupNotes.push_back("Left in place, renamed so you can "
+                                     "find it: " +
+                                     to.u8string());
+            return;
+          }
+          fs::remove(to, ec2); // roll back: one copy, original name
+          break;
         }
       }
       m_cleanupNotes.push_back("Left in place: " + path);
@@ -742,15 +756,28 @@ void StabilityMonitor::performCleanup(bool mayDelete) {
       // Extension-resolved file proven new by the snapshot is ours
       // even when a same-stem file with the named extension predated
       // the test.
-      const std::string resolved = resolvedTestFilePath();
-      if (resolved != m_testFilePath && m_dirSnapshotTaken &&
-          m_dirNamesAtStart.count(
-              fs::u8path(resolved).filename().u8string()) == 0)
-        plan.deleteRecording = true;
-      handle(resolved, plan.deleteRecording, true, deletedRecording);
-      const std::string sibling = remuxSiblingPath();
-      if (!sibling.empty() && sibling != m_testFilePath)
-        handle(sibling, plan.deleteRemuxSibling, false, deletedSibling);
+      const TestFileResolution resolution = testFileResolution();
+      if (resolution.kind == TestFileResolution::Kind::Ambiguous) {
+        // Identity unproven (e.g. lossless .avi plus remux .mp4):
+        // name every candidate, delete and rename none — the
+        // sibling stands down too, since it may be one of them.
+        m_cleanupNotes.push_back(
+            "The test recording could not be identified with "
+            "certainty, so nothing was deleted automatically. "
+            "Possible test files: " +
+            joinNames(resolution.candidates));
+      } else {
+        if (resolution.kind == TestFileResolution::Kind::Resolved &&
+            m_dirSnapshotTaken &&
+            m_dirNamesAtStart.count(
+                fs::u8path(resolution.path).filename().u8string()) == 0)
+          plan.deleteRecording = true;
+        handle(resolution.path, plan.deleteRecording, true,
+               deletedRecording);
+        const std::string sibling = remuxSiblingPath();
+        if (!sibling.empty() && sibling != m_testFilePath)
+          handle(sibling, plan.deleteRemuxSibling, false, deletedSibling);
+      }
     }
   }
   // The probe file is test-created by construction (the plugin named

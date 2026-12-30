@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -438,6 +439,56 @@ struct CleanupPlan {
 CleanupPlan planCleanup(bool fallbackMode, bool haveRecordingPath,
                         bool recordingExistedAtStart,
                         bool remuxSiblingExistedAtStart);
+
+/** Outcome of identifying the test recording on disk. */
+struct TestFileResolution {
+  enum class Kind {
+    Named,     ///< The named path itself exists.
+    Resolved,  ///< Exactly one new same-stem candidate: that file.
+    Ambiguous, ///< Two or more new same-stem candidates (e.g. a
+               ///< lossless .avi plus its remux .mp4): identity is
+               ///< unproven — report every candidate, delete and
+               ///< rename none of them, sibling included.
+    NotFound   ///< Named path absent, no candidate.
+  };
+  Kind kind = Kind::NotFound;
+  /** The identified file (Named/Resolved); the named path otherwise. */
+  std::string path;
+  /** All candidates, sorted (Ambiguous only). */
+  std::vector<std::string> candidates;
+};
+
+/**
+ * @brief Pure candidate selection for extension-agnostic identity.
+ *
+ * OBS may write a different container than the output path names
+ * (lossless recording is .avi even when the path says .mkv). When
+ * the named path exists it wins outright. Otherwise same-stem
+ * regular files in the directory are candidates, minus any name in
+ * the attempt-start snapshot (those predate the test: the user's
+ * files). Without a snapshot nothing is excluded, so a pre-existing
+ * same-stem file counts as a candidate — the caller must not treat
+ * Resolved as ownership proof in that case.
+ *
+ * Residual wrong-file risk, stated precisely: a single new
+ * same-stem file is taken to be the test recording, but the
+ * snapshot cannot distinguish it from a same-stem file the user
+ * (or another program) created in the same directory during the
+ * attempt. Deletion/rename of that file is the bounded cost;
+ * ambiguity (>=2 candidates) always stands down instead. Pure.
+ *
+ * @param namedPath Full path OBS named for the recording.
+ * @param namedExists Whether a regular file exists at namedPath.
+ * @param dirEntryNames Names (not paths) of regular files in the
+ *        recording directory now.
+ * @param snapshotNames Directory entry names at attempt start.
+ * @param snapshotTaken Whether snapshotNames is valid evidence.
+ */
+TestFileResolution selectTestFile(const std::string &namedPath,
+                                  bool namedExists,
+                                  const std::vector<std::string> &dirEntryNames,
+                                  const std::set<std::string> &snapshotNames,
+                                  bool snapshotTaken);
 
 } // namespace monitoring
 } // namespace obs_setup

@@ -311,5 +311,61 @@ CleanupPlan planCleanup(bool fallbackMode, bool haveRecordingPath,
   return plan;
 }
 
+namespace {
+
+std::string fileNameOf(const std::string &path) {
+  const size_t slash = path.find_last_of("/\\");
+  return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+std::string stemOf(const std::string &fileName) {
+  const size_t dot = fileName.find_last_of('.');
+  // A leading dot is part of the name, not an extension separator
+  // (std::filesystem::path::stem agrees).
+  return dot == std::string::npos || dot == 0 ? fileName
+                                              : fileName.substr(0, dot);
+}
+
+} // namespace
+
+TestFileResolution selectTestFile(const std::string &namedPath,
+                                  bool namedExists,
+                                  const std::vector<std::string> &dirEntryNames,
+                                  const std::set<std::string> &snapshotNames,
+                                  bool snapshotTaken) {
+  TestFileResolution result;
+  result.path = namedPath;
+  if (namedPath.empty())
+    return result;
+  if (namedExists) {
+    result.kind = TestFileResolution::Kind::Named;
+    return result;
+  }
+  const std::string namedName = fileNameOf(namedPath);
+  const std::string namedStem = stemOf(namedName);
+  const std::string dir =
+      namedPath.substr(0, namedPath.size() - namedName.size());
+  for (const std::string &name : dirEntryNames) {
+    if (stemOf(name) != namedStem)
+      continue;
+    if (snapshotTaken && snapshotNames.count(name) > 0)
+      continue; // predates the test: the user's file, never ours
+    result.candidates.push_back(dir + name);
+  }
+  std::sort(result.candidates.begin(), result.candidates.end());
+  result.candidates.erase(
+      std::unique(result.candidates.begin(), result.candidates.end()),
+      result.candidates.end());
+  if (result.candidates.size() == 1) {
+    result.kind = TestFileResolution::Kind::Resolved;
+    result.path = result.candidates.front();
+    result.candidates.clear();
+  } else if (result.candidates.size() > 1) {
+    result.kind = TestFileResolution::Kind::Ambiguous;
+  }
+  return result;
+}
+
 } // namespace monitoring
+
 } // namespace obs_setup
