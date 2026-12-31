@@ -705,6 +705,11 @@ void StabilityMonitor::performCleanup(bool mayDelete) {
   // instead of each starting its own collision loop. 0 = not chosen.
   std::vector<std::string> retainedExtensions;
   int retainedSuffix = 0;
+  // Set only when the recording itself was renamed. The remux
+  // sibling follows it, so a retained pair never splits — and a
+  // sibling never renames alone when the recording's rename was
+  // skipped or failed.
+  bool retainedRecordingRenamed = false;
   auto handle = [&](const std::string &path, bool planAllows, bool isPrimary,
                     bool renameEligible, bool &deletedFlag) {
     if (path.empty())
@@ -788,6 +793,8 @@ void StabilityMonitor::performCleanup(bool mayDelete) {
           std::error_code ec2;
           if (fs::remove(from, ec2)) {
             retainedSuffix = n;
+            if (isPrimary)
+              retainedRecordingRenamed = true;
             m_cleanupNotes.push_back("Left in place, renamed so you can "
                                      "find it: " +
                                      to.u8string());
@@ -866,12 +873,13 @@ void StabilityMonitor::performCleanup(bool mayDelete) {
         handle(resolution.path, plan.deleteRecording, true, true,
                deletedRecording);
         if (!sibling.empty() && sibling != m_testFilePath)
-          // Retained remux sibling of a resolved pair renames with
-          // the recording (same stamp, .mp4) under the same gates;
-          // planAllows already requires it proven new.
+          // Retained remux sibling renames with the recording
+          // (same stamp, .mp4) under the same gates, but only
+          // when the recording itself actually renamed — Named
+          // and Resolved alike; planAllows already requires the
+          // sibling proven new.
           handle(sibling, plan.deleteRemuxSibling, false,
-                 resolution.kind == TestFileResolution::Kind::Resolved,
-                 deletedSibling);
+                 retainedRecordingRenamed, deletedSibling);
       }
     }
   }
