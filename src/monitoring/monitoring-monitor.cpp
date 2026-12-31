@@ -699,6 +699,12 @@ void StabilityMonitor::performCleanup(bool mayDelete) {
   // retained remux sibling share a name stem.
   const QString stamp =
       QDateTime::currentDateTime().toString("yyyy-MM-dd-HHmmss");
+  // Extensions of the retained pair (recording + remux sibling), set
+  // before either is handled: the collision suffix is chosen once,
+  // free for every extension, so both files keep one shared stem
+  // instead of each starting its own collision loop. 0 = not chosen.
+  std::vector<std::string> retainedExtensions;
+  int retainedSuffix = 0;
   auto handle = [&](const std::string &path, bool planAllows, bool isPrimary,
                     bool renameEligible, bool &deletedFlag) {
     if (path.empty())
@@ -739,20 +745,49 @@ void StabilityMonitor::performCleanup(bool mayDelete) {
         // name between check and rename is never overwritten
         // (fs::rename would replace it on POSIX). Same directory,
         // so the link is always on one filesystem.
-        for (int n = 1; n < 100; ++n) {
+        for (int n = retainedSuffix > 0 ? retainedSuffix : 1; n < 100;
+             ++n) {
+          const std::string stem = "quickstart-stability-check-" +
+                                   stamp.toStdString() +
+                                   (n > 1 ? "-" + std::to_string(n) : "");
+          if (retainedSuffix == 0) {
+            // Probe every retained extension before renaming any
+            // of them: a collision on either file moves both to
+            // the next suffix. An unanswerable probe stands down.
+            bool collision = false;
+            bool probeFailed = false;
+            for (const std::string &ext : retainedExtensions) {
+              std::error_code probeEc;
+              if (fs::exists(from.parent_path() / fs::u8path(stem + ext),
+                             probeEc))
+                collision = true;
+              else if (probeEc)
+                probeFailed = true;
+            }
+            if (probeFailed)
+              break;
+            if (collision)
+              continue;
+          }
           const fs::path to =
               from.parent_path() /
-              fs::u8path("quickstart-stability-check-" + stamp.toStdString() +
-                         (n > 1 ? "-" + std::to_string(n) : "") +
-                         from.extension().u8string());
+              fs::u8path(stem + from.extension().u8string());
           std::error_code ec;
           fs::create_hard_link(from, to, ec);
-          if (ec == std::errc::file_exists)
+          if (ec == std::errc::file_exists) {
+            // Raced by a file appearing after the probe. Before
+            // the stem is chosen, both files move on together;
+            // after it, this file keeps its original name rather
+            // than taking a different stem from its pair.
+            if (retainedSuffix > 0)
+              break;
             continue;
+          }
           if (ec)
             break;
           std::error_code ec2;
           if (fs::remove(from, ec2)) {
+            retainedSuffix = n;
             m_cleanupNotes.push_back("Left in place, renamed so you can "
                                      "find it: " +
                                      to.u8string());
@@ -822,9 +857,14 @@ void StabilityMonitor::performCleanup(bool mayDelete) {
             m_dirNamesAtStart.count(
                 fs::u8path(resolution.path).filename().u8string()) == 0)
           plan.deleteRecording = true;
+        const std::string sibling = remuxSiblingPath();
+        retainedExtensions.push_back(
+            fs::u8path(resolution.path).extension().u8string());
+        if (!sibling.empty() && sibling != m_testFilePath)
+          retainedExtensions.push_back(
+              fs::u8path(sibling).extension().u8string());
         handle(resolution.path, plan.deleteRecording, true, true,
                deletedRecording);
-        const std::string sibling = remuxSiblingPath();
         if (!sibling.empty() && sibling != m_testFilePath)
           // Retained remux sibling of a resolved pair renames with
           // the recording (same stamp, .mp4) under the same gates;
