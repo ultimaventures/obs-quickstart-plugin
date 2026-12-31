@@ -695,8 +695,12 @@ void StabilityMonitor::performCleanup(bool mayDelete) {
   bool deletedRecording = false;
   bool deletedSibling = false;
   bool deletedProbe = false;
+  // One stamp for the whole cleanup so a retained recording and its
+  // retained remux sibling share a name stem.
+  const QString stamp =
+      QDateTime::currentDateTime().toString("yyyy-MM-dd-HHmmss");
   auto handle = [&](const std::string &path, bool planAllows, bool isPrimary,
-                    bool &deletedFlag) {
+                    bool renameEligible, bool &deletedFlag) {
     if (path.empty())
       return;
     if (!fileExists(path)) {
@@ -726,12 +730,10 @@ void StabilityMonitor::performCleanup(bool mayDelete) {
       const bool remuxMayStillNeedOriginal =
           m_siblingExpected &&
           (m_siblingExistedAtStart || !fileExists(remuxSiblingPath()));
-      if (isPrimary && planAllows && !m_forceReportOnly &&
+      if (renameEligible && planAllows && !m_forceReportOnly &&
           !remuxMayStillNeedOriginal &&
           !(frontendExpected() && obs_frontend_recording_active())) {
         const fs::path from = fs::u8path(path);
-        const QString stamp =
-            QDateTime::currentDateTime().toString("yyyy-MM-dd-HHmmss");
         // link-then-unlink, not rename: create_hard_link fails if
         // the destination exists, so a file appearing at the target
         // name between check and rename is never overwritten
@@ -820,10 +822,16 @@ void StabilityMonitor::performCleanup(bool mayDelete) {
             m_dirNamesAtStart.count(
                 fs::u8path(resolution.path).filename().u8string()) == 0)
           plan.deleteRecording = true;
-        handle(resolution.path, plan.deleteRecording, true, deletedRecording);
+        handle(resolution.path, plan.deleteRecording, true, true,
+               deletedRecording);
         const std::string sibling = remuxSiblingPath();
         if (!sibling.empty() && sibling != m_testFilePath)
-          handle(sibling, plan.deleteRemuxSibling, false, deletedSibling);
+          // Retained remux sibling of a resolved pair renames with
+          // the recording (same stamp, .mp4) under the same gates;
+          // planAllows already requires it proven new.
+          handle(sibling, plan.deleteRemuxSibling, false,
+                 resolution.kind == TestFileResolution::Kind::Resolved,
+                 deletedSibling);
       }
     }
   }
@@ -831,7 +839,7 @@ void StabilityMonitor::performCleanup(bool mayDelete) {
   // and started it): the plan always allows its deletion; the settle
   // decision (mayDelete) still applies in full.
   if (!m_probeFilePath.empty())
-    handle(m_probeFilePath, true, false, deletedProbe);
+    handle(m_probeFilePath, true, false, false, deletedProbe);
   // Deletion claims are made only for files that existed at cleanup
   // time and were actually removed above.
   if (deletedRecording && deletedProbe) {
