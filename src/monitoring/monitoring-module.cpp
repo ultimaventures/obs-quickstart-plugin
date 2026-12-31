@@ -332,7 +332,7 @@ TestFileResolution selectTestFile(const std::string &namedPath,
                                   bool namedExists,
                                   const std::vector<std::string> &dirEntryNames,
                                   const std::set<std::string> &snapshotNames,
-                                  bool snapshotTaken) {
+                                  bool snapshotTaken, bool remuxExpected) {
   TestFileResolution result;
   result.path = namedPath;
   if (namedPath.empty())
@@ -356,7 +356,15 @@ TestFileResolution selectTestFile(const std::string &namedPath,
   result.candidates.erase(
       std::unique(result.candidates.begin(), result.candidates.end()),
       result.candidates.end());
-  if (result.candidates.size() == 1) {
+  // Proven lossless pair: exactly the .avi recording and its
+  // .mp4 remux product, both new since the snapshot, remux
+  // expected. Exact lowercase extensions — the names OBS itself
+  // writes; anything else stays ambiguous.
+  const bool provenPair = snapshotTaken && remuxExpected &&
+                          result.candidates.size() == 2 &&
+                          result.candidates[0] == dir + namedStem + ".avi" &&
+                          result.candidates[1] == dir + namedStem + ".mp4";
+  if (result.candidates.size() == 1 || provenPair) {
     result.kind = TestFileResolution::Kind::Resolved;
     result.path = result.candidates.front();
     result.candidates.clear();

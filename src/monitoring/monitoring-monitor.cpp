@@ -144,7 +144,8 @@ TestFileResolution StabilityMonitor::testFileResolution() const {
     }
   }
   return selectTestFile(m_testFilePath, fileExists(m_testFilePath), entries,
-                        m_dirNamesAtStart, m_dirSnapshotTaken);
+                        m_dirNamesAtStart, m_dirSnapshotTaken,
+                        m_siblingExpected);
 }
 
 std::map<std::string, uint64_t> StabilityMonitor::trackedFiles() const {
@@ -794,8 +795,9 @@ void StabilityMonitor::performCleanup(bool mayDelete) {
       // the test.
       const TestFileResolution resolution = testFileResolution();
       if (resolution.kind == TestFileResolution::Kind::Ambiguous) {
-        // Identity unproven (e.g. lossless .avi plus remux .mp4):
-        // name every candidate, delete and rename none — the
+        // Identity unproven (candidates outside the proven
+        // lossless .avi+.mp4 pair): name every candidate, delete
+        // and rename none — the
         // sibling stands down too, since it may be one of them.
         // Scoped to the candidates: Combined-mode probe cleanup
         // below may still delete the streaming probe, so a blanket

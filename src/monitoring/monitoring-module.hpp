@@ -445,10 +445,13 @@ struct TestFileResolution {
   enum class Kind {
     Named,     ///< The named path itself exists.
     Resolved,  ///< Exactly one new same-stem candidate: that file.
-    Ambiguous, ///< Two or more new same-stem candidates (e.g. a
-               ///< lossless .avi plus its remux .mp4): identity is
-               ///< unproven — report every candidate, delete and
-               ///< rename none of them, sibling included.
+               ///< Also the proven lossless pair (below): path is
+               ///< the .avi recording, the .mp4 is its remux
+               ///< sibling, handled by the sibling plan.
+    Ambiguous, ///< Two or more new same-stem candidates outside
+               ///< the proven pair: identity is unproven — report
+               ///< every candidate, delete and rename none of
+               ///< them, sibling included.
     NotFound   ///< Named path absent, no candidate.
   };
   Kind kind = Kind::NotFound;
@@ -470,12 +473,23 @@ struct TestFileResolution {
  * same-stem file counts as a candidate — the caller must not treat
  * Resolved as ownership proof in that case.
  *
+ * The one multi-candidate exception (Daniel's ruling,
+ * 2026-12-30): with auto-remux expected AND a snapshot taken,
+ * exactly {stem.avi, stem.mp4} as the new candidates resolves
+ * as the lossless recording plus its remux product — both are
+ * proven new by the snapshot, the same evidence sibling
+ * deletion already trusts. Any other combination (extra
+ * candidate, pair without remux expected, pair without a
+ * snapshot) is Ambiguous and stands down.
+ *
  * Residual wrong-file risk, stated precisely: a single new
  * same-stem file is taken to be the test recording, but the
  * snapshot cannot distinguish it from a same-stem file the user
  * (or another program) created in the same directory during the
- * attempt. Deletion/rename of that file is the bounded cost;
- * ambiguity (>=2 candidates) always stands down instead. Pure.
+ * attempt. Deletion/rename of that file is the bounded cost.
+ * The pair widens this by the same shape: a coincidentally
+ * created same-stem .avi+.mp4 pair during the attempt would be
+ * taken for the recording and its remux. Pure.
  *
  * @param namedPath Full path OBS named for the recording.
  * @param namedExists Whether a regular file exists at namedPath.
@@ -483,12 +497,14 @@ struct TestFileResolution {
  *        recording directory now.
  * @param snapshotNames Directory entry names at attempt start.
  * @param snapshotTaken Whether snapshotNames is valid evidence.
+ * @param remuxExpected Whether auto-remux will produce the .mp4
+ *        sibling for this recording.
  */
 TestFileResolution selectTestFile(const std::string &namedPath,
                                   bool namedExists,
                                   const std::vector<std::string> &dirEntryNames,
                                   const std::set<std::string> &snapshotNames,
-                                  bool snapshotTaken);
+                                  bool snapshotTaken, bool remuxExpected);
 
 } // namespace monitoring
 } // namespace obs_setup
