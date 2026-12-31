@@ -586,3 +586,98 @@ TEST(RecordingPresetGoverned, KeylessFamiliesNeverGoverned) {
   EXPECT_FALSE(
       recordingPresetGovernedByConfig(EncoderFamily::Unknown, "Stream"));
 }
+
+// ---- selectTestFile ----
+
+TEST(SelectTestFile, NamedPathExistsWins) {
+  const auto r =
+      selectTestFile("/rec/test.mkv", true, {"test.avi"}, {}, true, false);
+  EXPECT_EQ(r.kind, TestFileResolution::Kind::Named);
+  EXPECT_EQ(r.path, "/rec/test.mkv");
+}
+
+TEST(SelectTestFile, SingleNewSameStemResolves) {
+  const auto r =
+      selectTestFile("/rec/test.mkv", false, {"test.avi", "other.mp4"},
+                     {"other.mp4"}, true, false);
+  EXPECT_EQ(r.kind, TestFileResolution::Kind::Resolved);
+  EXPECT_EQ(r.path, "/rec/test.avi");
+}
+
+TEST(SelectTestFile, SnapshotExcludesPreexistingSameStem) {
+  const auto r =
+      selectTestFile("/rec/test.mkv", false, {"test.mp4", "test.avi"},
+                     {"test.mp4"}, true, false);
+  EXPECT_EQ(r.kind, TestFileResolution::Kind::Resolved);
+  EXPECT_EQ(r.path, "/rec/test.avi");
+}
+
+TEST(SelectTestFile, PairWithoutRemuxExpectedIsAmbiguous) {
+  // Lossless .avi plus .mp4, but no remux was expected: the .mp4
+  // is unexplained, identity unproven.
+  const auto r = selectTestFile("/rec/test.mkv", false,
+                                {"test.mp4", "test.avi"}, {}, true, false);
+  EXPECT_EQ(r.kind, TestFileResolution::Kind::Ambiguous);
+  ASSERT_EQ(r.candidates.size(), 2u);
+  EXPECT_EQ(r.candidates[0], "/rec/test.avi");
+  EXPECT_EQ(r.candidates[1], "/rec/test.mp4");
+}
+
+TEST(SelectTestFile, NoSnapshotCountsPreexistingAsCandidate) {
+  const auto r = selectTestFile("/rec/test.mkv", false, {"test.avi"},
+                                {"test.avi"}, false, false);
+  EXPECT_EQ(r.kind, TestFileResolution::Kind::Resolved);
+  EXPECT_EQ(r.path, "/rec/test.avi");
+}
+
+TEST(SelectTestFile, NoCandidateIsNotFound) {
+  const auto r =
+      selectTestFile("/rec/test.mkv", false, {"other.avi"}, {}, true, false);
+  EXPECT_EQ(r.kind, TestFileResolution::Kind::NotFound);
+  EXPECT_EQ(r.path, "/rec/test.mkv");
+  EXPECT_TRUE(r.candidates.empty());
+}
+
+TEST(SelectTestFile, StemMustMatchExactly) {
+  const auto r =
+      selectTestFile("/rec/test.mkv", false, {"test2.avi", "test.backup.avi"},
+                     {}, true, false);
+  EXPECT_EQ(r.kind, TestFileResolution::Kind::NotFound);
+}
+
+TEST(SelectTestFile, ProvenLosslessPairResolves) {
+  // Daniel's ruling 2026-12-30: auto-remux expected + snapshot +
+  // exactly {.avi, .mp4} new resolves .avi as the recording; the
+  // .mp4 is the remux sibling under its own plan.
+  const auto r = selectTestFile("/rec/test.mkv", false,
+                                {"test.mp4", "test.avi"}, {}, true, true);
+  EXPECT_EQ(r.kind, TestFileResolution::Kind::Resolved);
+  EXPECT_EQ(r.path, "/rec/test.avi");
+  EXPECT_TRUE(r.candidates.empty());
+}
+
+TEST(SelectTestFile, PairWithoutSnapshotIsAmbiguous) {
+  const auto r = selectTestFile("/rec/test.mkv", false,
+                                {"test.mp4", "test.avi"}, {}, false, true);
+  EXPECT_EQ(r.kind, TestFileResolution::Kind::Ambiguous);
+  EXPECT_EQ(r.candidates.size(), 2u);
+}
+
+TEST(SelectTestFile, PairPlusExtraCandidateIsAmbiguous) {
+  const auto r =
+      selectTestFile("/rec/test.mkv", false,
+                     {"test.mp4", "test.avi", "test.mov"}, {}, true, true);
+  EXPECT_EQ(r.kind, TestFileResolution::Kind::Ambiguous);
+  EXPECT_EQ(r.candidates.size(), 3u);
+}
+
+TEST(SelectTestFile, PairWithPreexistingMp4ResolvesSingle) {
+  // .mp4 predates the test (user's file, snapshot-excluded); the
+  // single new .avi resolves and the sibling plan leaves the
+  // pre-existing .mp4 alone.
+  const auto r =
+      selectTestFile("/rec/test.mkv", false, {"test.mp4", "test.avi"},
+                     {"test.mp4"}, true, true);
+  EXPECT_EQ(r.kind, TestFileResolution::Kind::Resolved);
+  EXPECT_EQ(r.path, "/rec/test.avi");
+}

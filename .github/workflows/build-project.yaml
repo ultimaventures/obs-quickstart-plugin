@@ -184,8 +184,9 @@ jobs:
         env:
           WORKSPACE: ${{ github.workspace }}
         run: |
-          pip install --quiet aqtinstall
-          aqt install-qt mac desktop 6.8.3 clang_64 --archives qtbase --outputdir "$WORKSPACE/.qt-test"
+          python3 -m venv "$WORKSPACE/.aqt-venv"
+          "$WORKSPACE/.aqt-venv/bin/pip" install --quiet aqtinstall
+          "$WORKSPACE/.aqt-venv/bin/aqt" install-qt mac desktop 6.8.3 clang_64 --archives qtbase --outputdir "$WORKSPACE/.qt-test"
           echo "QT_TEST_CMAKE_DIR=$WORKSPACE/.qt-test/6.8.3/macos/lib/cmake" >> "$GITHUB_ENV"
 
       - name: Build Plugin 🧱
@@ -407,8 +408,9 @@ jobs:
         env:
           WORKSPACE: ${{ github.workspace }}
         run: |
-          pip install --quiet aqtinstall
-          aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 --archives qtbase --outputdir "${env:WORKSPACE}/.qt-test"
+          python -m venv "${env:WORKSPACE}/.aqt-venv"
+          & "${env:WORKSPACE}/.aqt-venv/Scripts/pip.exe" install --quiet aqtinstall
+          & "${env:WORKSPACE}/.aqt-venv/Scripts/aqt.exe" install-qt windows desktop 6.8.3 win64_msvc2022_64 --archives qtbase --outputdir "${env:WORKSPACE}/.qt-test"
           "QT_TEST_CMAKE_DIR=${env:WORKSPACE}/.qt-test/6.8.3/msvc2022_64/lib/cmake" >> $env:GITHUB_ENV
 
       - name: Build Plugin 🧱

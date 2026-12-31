@@ -254,6 +254,11 @@ private:
   /** The exact cleanup candidates for this attempt, path -> size. */
   std::map<std::string, uint64_t> trackedFiles() const;
   std::string remuxSiblingPath() const;
+  /** Extension-agnostic identity via selectTestFile() (pure,
+   *  unit-tested; see its comment for the residual wrong-file
+   *  risk). Ambiguity is explicit: cleanup reports every
+   *  candidate and deletes/renames none, sibling included. */
+  TestFileResolution testFileResolution() const;
   /** SimpleOutput/FilePath, or "" when the profile has none saved. */
   std::string recordingDirectory() const;
   bool frontendExpected() const { return m_mode != Mode::StreamingOnly; }
